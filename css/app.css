@@ -1366,11 +1366,11 @@ button[type="submit"]:disabled { opacity: 0.6; cursor: wait; }
   padding: 11px 12px;
   border: 1.5px solid var(--line);
   border-radius: 14px;
-  background: linear-gradient(135deg, var(--panel), #fffaf3);
+  background: linear-gradient(135deg, var(--panel), var(--tool-wash));
 }
 
 .manage-row:hover { border-color: var(--ink); }
-.manage-row.is-child { margin-left: 28px; border-style: dashed; background: #fffaf5; }
+.manage-row.is-child { margin-left: 28px; border-style: dashed; background: var(--tool-wash); }
 
 .manage-row-mark {
   flex: 0 0 34px;
@@ -1559,6 +1559,15 @@ body[data-theme="cyber"] .account-row {
   box-shadow: 0 0 0 1px rgba(35, 230, 255, 0.12), 0 0 22px rgba(35, 230, 255, 0.08);
 }
 
+body[data-theme="cyber"] .manage-row,
+body[data-theme="cyber"] .manage-row.is-child {
+  background: rgba(17, 23, 50, 0.82);
+  border-color: rgba(35, 230, 255, 0.2);
+}
+
+body[data-theme="cyber"] .manage-row:hover { border-color: var(--accent); }
+body[data-theme="cyber"] .manage-row-mark { color: #06111d; }
+
 body[data-theme="cyber"] .btn,
 body[data-theme="cyber"] .tab,
 body[data-theme="cyber"] .section-btn,
@@ -1584,9 +1593,13 @@ body[data-theme="cyber"] .section-btn[aria-current="page"] {
 }
 
 body[data-theme="cyber"] .tool-icon,
-body[data-theme="cyber"] .icon-preview,
-body[data-theme="cyber"] .manage-row-mark.tool {
+body[data-theme="cyber"] .icon-preview {
   background: rgba(35, 230, 255, 0.12);
+}
+
+body[data-theme="cyber"] .manage-row-mark.tool {
+  background: var(--accent);
+  color: #06111d;
 }
 
 body[data-theme="cyber"] .category-tabs,
