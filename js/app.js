@@ -1806,8 +1806,11 @@ function renderSettings() {
   return h("div", { class: "app" },
     sidebar({ title: "设置", actions: settingsActions() }),
     chrome({ title: h("h1", { class: "brand" }, "设置"), actions: settingsActions() }),
-    h("main", { class: "stage", id: "content" },
+    h("main", { class: "stage settings-page", id: "content" },
       notice(),
+      h("div", { class: "settings-intro" },
+        h("h1", { class: "kicker" }, "设置"),
+        h("p", { class: "fine-print" }, "把常用习惯放在这里，慢慢调整就好。")),
       h("section", { class: "panel" },
         h("h2", { class: "panel-title" }, "打开时"),
         h("label", { class: "switch" }, openByTime, "按时间打开"),
@@ -1918,8 +1921,10 @@ function accountPanel() {
     const addHint = h("p", { class: "fine-print" }, "");
     const rows = session.users === null
       ? h("p", { class: "fine-print" }, "正在读取账号…")
-      : h("ul", { class: "rows" }, session.users.map((user) => h("li", { class: "block-row" },
-          h("span", {}, `${user.username}${user.isAdmin ? "（管理员）" : ""}`),
+      : h("ul", { class: "rows account-rows" }, session.users.map((user) => h("li", { class: "account-row" },
+          h("div", { class: "account-row-main" },
+            h("span", { class: "account-name" }, user.username),
+            user.isAdmin ? h("span", { class: "badge" }, "管理员") : null),
           h("div", { class: "row-actions" },
             h("button", {
               type: "button", class: "btn btn-small",
@@ -1966,7 +1971,7 @@ function accountPanel() {
       },
         h("label", { class: "field", htmlFor: "new-user-name" }, h("span", {}, "新账号"), newName),
         h("label", { class: "field", htmlFor: "new-user-pass" }, h("span", {}, "密码（至少 6 位）"), newPassword),
-        h("button", { type: "submit", class: "btn" }, "添加账号")),
+        h("button", { type: "submit", class: "btn btn-primary" }, "添加账号")),
       addHint));
   }
   return panels;

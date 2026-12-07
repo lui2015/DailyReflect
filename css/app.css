@@ -521,7 +521,7 @@ fieldset.field legend { padding: 0; }
 
 .field span { font-family: var(--display); }
 
-input[type="text"], input[type="url"], input[type="time"], textarea {
+input[type="text"], input[type="url"], input[type="time"], input[type="password"], textarea {
   width: 100%;
   padding: 10px 12px;
   border: 2px solid var(--ink);
@@ -1273,3 +1273,52 @@ button[type="submit"]:disabled { opacity: 0.6; cursor: wait; }
 }
 
 .icon-preview img { width: 100%; height: 100%; object-fit: contain; }
+
+/* ===== 设置页 ===== */
+.settings-page { display: grid; gap: 16px; }
+.settings-intro { margin-bottom: 2px; }
+.settings-intro .kicker { margin: 0; font-size: 22px; }
+.settings-intro .fine-print { margin: 6px 0 0; }
+.settings-page .panel { padding: 20px; }
+.settings-page .panel-title { margin-bottom: 12px; }
+.settings-page .panel > p:first-of-type { margin-top: 0; }
+.settings-page .field { margin-bottom: 12px; }
+
+.settings-page .account-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.settings-page .account-form .field { margin: 0; }
+.settings-page .account-form > .btn { grid-column: 1 / -1; justify-self: start; }
+
+.account-rows { display: grid; gap: 8px; margin-bottom: 16px; }
+
+.account-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.account-row-main {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-name { font-weight: 700; overflow-wrap: anywhere; }
+.account-row .row-actions { width: auto; justify-content: flex-end; grid-column: auto; }
+
+@media (max-width: 640px) {
+  .settings-page .account-form { grid-template-columns: 1fr; }
+  .account-row .row-actions { width: 100%; justify-content: flex-start; }
+}
