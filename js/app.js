@@ -849,7 +849,7 @@ function bottomTabs() {
 }
 
 function sectionLabel() {
-  return session.section === "tools" ? "我的工具" : "每日三省";
+  return session.section === "tools" ? "我的工具" : "每日三看";
 }
 
 function sectionButton(section, label) {
@@ -880,7 +880,7 @@ function sectionNav(className = "sections sections-side") {
     h("div", { class: "section-group" },
       sectionButton("tools", "我的工具"),
       allToolsButton(side ? "↳ 所有工具" : "所有工具")),
-    sectionButton("reflect", "每日三省"));
+    sectionButton("reflect", "每日三看"));
 }
 
 function switchSection(section, filter = "all") {
@@ -978,7 +978,7 @@ function renderLogin() {
         }
       },
     },
-      h("p", { class: "login-brand" }, "每日三省"),
+      h("p", { class: "login-brand" }, "每日三看"),
       h("p", { class: "login-lede" }, "一天三次，只看你为自己留下的那一页。"),
       h("label", { class: "field", htmlFor: "login-user" }, h("span", {}, "账号"), username),
       h("label", { class: "field", htmlFor: "login-pass" }, h("span", {}, "密码"), password),
@@ -990,7 +990,7 @@ function renderCover() {
   return h("main", { class: "cover", id: "content" },
     h("section", { class: "cover-card" },
       notice(),
-      h("h1", {}, "每日三省"),
+      h("h1", {}, "每日三看"),
       h("p", { class: "lede" }, "一天三次，只看你为自己留下的那一页。"),
       h("div", { class: "samples", "aria-hidden": "true" },
         h("div", { class: "sample sample-morning" }, "早"),
@@ -2063,7 +2063,7 @@ function clockValue(value) {
 function exportBackup() {
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  const link = h("a", { href: url, download: "每日三省-备份.json" });
+  const link = h("a", { href: url, download: "每日三看-备份.json" });
   document.body.append(link);
   link.click();
   link.remove();
