@@ -19,7 +19,15 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "luli116574";
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const TOOLS_DIR = path.join(DATA_DIR, "tools");
+const ICONS_DIR = path.join(DATA_DIR, "icons");
+const ICON_TYPES = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
 fs.mkdirSync(TOOLS_DIR, { recursive: true });
+fs.mkdirSync(ICONS_DIR, { recursive: true });
 const db = new Database(path.join(DATA_DIR, "dailyreflect.db"));
 db.pragma("journal_mode = WAL");
 db.exec(`
@@ -196,6 +204,42 @@ app.delete("/api/tools/file/:id", requireAuth, (req, res) => {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return fail(res, 400, "文件编号不合法");
   const file = path.join(TOOLS_DIR, `${id}.html`);
   if (fs.existsSync(file)) fs.unlinkSync(file);
+  res.json({ ok: true });
+});
+
+app.post("/api/tools/icon/upload", requireAuth, (req, res) => {
+  const data = req.body?.data;
+  if (typeof data !== "string") return fail(res, 400, "图标内容不合法");
+  const match = /^data:([^;,]*);base64,([\s\S]*)$/.exec(data);
+  if (!match) return fail(res, 400, "图标内容不合法");
+  const ext = ICON_TYPES[match[1].toLowerCase()];
+  if (!ext) return fail(res, 400, "只支持 PNG、JPG、WEBP、GIF 图片");
+  let buffer;
+  try { buffer = Buffer.from(match[2], "base64"); } catch { return fail(res, 400, "图标解码失败"); }
+  if (!buffer.length || buffer.length > 1024 * 1024) return fail(res, 400, "图标需在 1MB 以内");
+  const id = crypto.randomBytes(12).toString("hex");
+  fs.writeFileSync(path.join(ICONS_DIR, `${id}.${ext}`), buffer);
+  res.json({ ok: true, id, url: `/DailyReflect/api/tools/icon/${id}` });
+});
+
+app.get("/api/tools/icon/:id", requireAuth, (req, res) => {
+  const id = req.params.id;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return fail(res, 400, "图标编号不合法");
+  const ext = Object.values(ICON_TYPES).find((value) => fs.existsSync(path.join(ICONS_DIR, `${id}.${value}`)));
+  if (!ext) return fail(res, 404, "图标不存在");
+  res.setHeader("Content-Type", `image/${ext === "jpg" ? "jpeg" : ext}`);
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Content-Security-Policy", "default-src 'none'");
+  res.sendFile(path.join(ICONS_DIR, `${id}.${ext}`));
+});
+
+app.delete("/api/tools/icon/:id", requireAuth, (req, res) => {
+  const id = req.params.id;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return fail(res, 400, "图标编号不合法");
+  for (const ext of Object.values(ICON_TYPES)) {
+    const file = path.join(ICONS_DIR, `${id}.${ext}`);
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+  }
   res.json({ ok: true });
 });
 

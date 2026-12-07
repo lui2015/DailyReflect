@@ -31,6 +31,10 @@ export const api = {
     method: "POST", body: JSON.stringify({ data, filename }),
   }),
   deleteToolFile: (id) => request(`/tools/file/${id}`, { method: "DELETE" }),
+  uploadIcon: (data, filename) => request("/tools/icon/upload", {
+    method: "POST", body: JSON.stringify({ data, filename }),
+  }),
+  deleteIcon: (id) => request(`/tools/icon/${id}`, { method: "DELETE" }),
   changePassword: (oldPassword, newPassword) => request("/me/password", {
     method: "POST", body: JSON.stringify({ oldPassword, newPassword }),
   }),

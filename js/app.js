@@ -1104,13 +1104,25 @@ function renderTools() {
     bottomTabs());
 }
 
+function iconUrl(id) {
+  return `/DailyReflect/api/tools/icon/${id}`;
+}
+
+function toolIcon(tool, className = "tool-icon") {
+  if (!tool.iconId) {
+    return h("span", { class: className, "aria-hidden": "true" }, tool.type === "link" ? "↗" : "▤");
+  }
+  return h("span", { class: className, "aria-hidden": "true" },
+    h("img", { src: iconUrl(tool.iconId), alt: "" }));
+}
+
 function toolCard(tool) {
   const url = tool.type === "link" ? tool.url : `/DailyReflect/api/tools/file/${tool.fileId}`;
   return h("button", {
     type: "button", class: "tool-card", title: url,
     onclick: () => window.open(url, "_blank", "noopener,noreferrer"),
   },
-    h("span", { class: "tool-icon", "aria-hidden": "true" }, tool.type === "link" ? "↗" : "▤"),
+    toolIcon(tool),
     h("span", { class: "tool-name" }, tool.name),
     h("span", { class: "tool-type" }, tool.type === "link" ? "网页" : "HTML"));
 }
@@ -1152,7 +1164,7 @@ function renderToolsManage() {
     childCategories(category.id).forEach((child) => categoryRows.push(categoryRow(child, true)));
   });
   const toolRows = tools.map((tool) => h("li", { class: "manage-row" },
-    h("span", { class: "manage-row-mark tool", "aria-hidden": "true" }, tool.type === "link" ? "↗" : "▤"),
+    toolIcon(tool, "manage-row-mark tool"),
     h("div", { class: "manage-row-main" },
       h("span", { class: "manage-row-name" }, tool.name),
       h("span", { class: "manage-row-meta" }, `${categoryName(tool.categoryId)} · ${tool.type === "link" ? "网页" : "HTML"}`)),
@@ -1272,6 +1284,9 @@ function openToolEditor(tool) {
     fileId: tool?.fileId || "",
     fileData: "",
     fileName: "",
+    iconId: tool?.iconId || "",
+    iconData: "",
+    iconName: "",
     categoryId: tool?.categoryId || preferred,
   };
   session.editor = editor;
@@ -1287,6 +1302,7 @@ function confirmDeleteTool(tool) {
       next.tools = (next.tools || []).filter((item) => item.id !== tool.id);
       persist(next);
       if (tool.type === "html" && tool.fileId) api.deleteToolFile(tool.fileId).catch(() => {});
+      if (tool.iconId) api.deleteIcon(tool.iconId).catch(() => {});
       render();
     },
   });
@@ -1296,6 +1312,10 @@ function toolForm(editor) {
   const name = h("input", { type: "text", id: "tool-name", value: editor.name, maxlength: "40", placeholder: "工具名称" });
   const url = h("input", { type: "text", id: "tool-url", value: editor.url, placeholder: "https://example.com" });
   const file = h("input", { type: "file", id: "tool-file", accept: ".html,.htm,text/html" });
+  const iconInput = h("input", {
+    type: "file", id: "tool-icon",
+    accept: "image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif",
+  });
   const categorySelect = h("select", {
     id: "tool-category",
     onchange: (event) => { editor.categoryId = event.target.value; },
@@ -1304,15 +1324,29 @@ function toolForm(editor) {
   const error = h("p", { class: "form-error", role: "alert" }, "");
   const picked = h("p", { class: "field-hint" },
     editor.fileId ? "已上传过一个 HTML，可重新选择或拖入文件替换。" : "可选择文件，也可以直接把 HTML 文件拖到弹窗里。");
+  const iconPreview = h("span", { class: "icon-preview", "aria-hidden": "true" });
+  const iconHint = h("p", { class: "field-hint" },
+    editor.iconId ? "已设置自定义图标，可选择新图片替换。" : "支持 PNG、JPG、WEBP、GIF，不超过 1MB。");
+  let previewSrc = editor.iconId ? iconUrl(editor.iconId) : "";
+  const setIconPreview = (src) => {
+    previewSrc = src;
+    iconPreview.replaceChildren(src ? h("img", { src, alt: "" }) : (editor.type === "link" ? "↗" : "▤"));
+  };
+  setIconPreview(previewSrc);
   const linkFields = h("div", { class: "tool-fields" },
     h("label", { class: "field", htmlFor: "tool-url" }, h("span", {}, "网页地址"), url));
   const htmlFields = h("div", { class: "tool-fields" },
     h("label", { class: "field", htmlFor: "tool-file" }, h("span", {}, "选择 HTML 文件（不超过 2MB）"), file),
     picked);
+  const iconFields = h("div", { class: "icon-fields" },
+    h("label", { class: "field", htmlFor: "tool-icon" }, h("span", {}, "自定义图标（可选）"),
+      h("div", { class: "icon-picker" }, iconPreview, iconInput)),
+    iconHint);
   const typeSelect = h("select", { id: "tool-type", onchange: (event) => {
     editor.type = event.target.value;
     linkFields.hidden = editor.type !== "link";
     htmlFields.hidden = editor.type !== "html";
+    if (!previewSrc) setIconPreview("");
   } },
     h("option", { value: "link" }, "跳转链接"),
     h("option", { value: "html" }, "上传的 HTML"));
@@ -1324,8 +1358,24 @@ function toolForm(editor) {
     typeSelect.value = type;
     linkFields.hidden = type !== "link";
     htmlFields.hidden = type !== "html";
+    if (!previewSrc) setIconPreview("");
   };
-  const loadHtmlFile = async (chosen, syncInput = false) => {
+  const readFile = (chosen) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.readAsDataURL(chosen);
+  });
+  const isIconFile = (item) => ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(item.type)
+    || /\.(png|jpe?g|webp|gif)$/i.test(item.name);
+  const syncInput = (input, chosen) => {
+    try {
+      const transfer = new DataTransfer();
+      transfer.items.add(chosen);
+      input.files = transfer.files;
+    } catch { /* 忽略 */ }
+  };
+  const loadHtmlFile = async (chosen, drag = false) => {
     if (!chosen) return;
     error.textContent = "";
     if (!/\.html?$/i.test(chosen.name)) {
@@ -1337,30 +1387,43 @@ function toolForm(editor) {
       return;
     }
     setType("html");
-    if (syncInput) {
-      try {
-        const transfer = new DataTransfer();
-        transfer.items.add(chosen);
-        file.files = transfer.files;
-      } catch { /* 忽略 */ }
-    }
+    if (drag) syncInput(file, chosen);
     picked.textContent = `正在读取：${chosen.name}`;
     try {
       editor.fileName = chosen.name;
-      editor.fileData = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error("读取文件失败"));
-        reader.readAsDataURL(chosen);
-      });
+      editor.fileData = await readFile(chosen);
       picked.textContent = `已选择：${chosen.name}`;
     } catch (err) {
       error.textContent = err.message;
       picked.textContent = editor.fileId ? "已上传过一个 HTML，可重新选择或拖入文件替换。" : "可重新选择或拖入文件。";
     }
   };
+  const loadIconFile = async (chosen, drag = false) => {
+    if (!chosen) return;
+    error.textContent = "";
+    if (!isIconFile(chosen)) {
+      error.textContent = "请选择 PNG、JPG、WEBP 或 GIF 图片。";
+      return;
+    }
+    if (chosen.size > 1024 * 1024) {
+      error.textContent = "图标不能超过 1MB。";
+      return;
+    }
+    if (drag) syncInput(iconInput, chosen);
+    iconHint.textContent = `正在读取：${chosen.name}`;
+    try {
+      editor.iconData = await readFile(chosen);
+      editor.iconName = chosen.name;
+      setIconPreview(editor.iconData);
+      iconHint.textContent = `已选择：${chosen.name}`;
+    } catch (err) {
+      error.textContent = err.message;
+      iconHint.textContent = editor.iconId ? "已设置自定义图标，可重新选择新图片替换。" : "支持 PNG、JPG、WEBP、GIF，不超过 1MB。";
+    }
+  };
   file.addEventListener("change", () => loadHtmlFile(file.files?.[0]));
-  const dropHint = h("p", { class: "drop-hint" }, "也可以把 HTML 文件直接拖到这里上传（不超过 2MB）");
+  iconInput.addEventListener("change", () => loadIconFile(iconInput.files?.[0]));
+  const dropHint = h("p", { class: "drop-hint" }, "也可以把 HTML 文件或图片图标直接拖到这里上传（HTML 2MB / 图标 1MB）");
   const form = h("form", {
     id: "tool-form", class: "tool-form",
     onsubmit: async (event) => {
@@ -1379,20 +1442,29 @@ function toolForm(editor) {
       setBusy(true);
       const label = name.value.trim();
       if (!label) { fail("给工具起个名字。"); return; }
+      let newIconId = "";
+      let iconId = editor.iconId;
+      if (editor.iconData) {
+        try {
+          iconId = (await api.uploadIcon(editor.iconData, editor.iconName)).id;
+          newIconId = iconId;
+        } catch (err) { fail(err.message); return; }
+      }
+      const discardIcon = () => { if (newIconId) api.deleteIcon(newIconId).catch(() => {}); };
       let nextTool;
       if (editor.type === "link") {
         const result = normalizeUrl(url.value);
-        if (!result.ok) { fail(result.message); return; }
-        nextTool = { id: editor.id || crypto.randomUUID(), name: label, type: "link", url: result.url, categoryId: editor.categoryId };
+        if (!result.ok) { discardIcon(); fail(result.message); return; }
+        nextTool = { id: editor.id || crypto.randomUUID(), name: label, type: "link", url: result.url, categoryId: editor.categoryId, iconId };
       } else {
         let fileId = editor.fileId;
         if (editor.fileData) {
           try {
             fileId = (await api.uploadHtml(editor.fileData, editor.fileName)).id;
-          } catch (err) { fail(err.message); return; }
+          } catch (err) { discardIcon(); fail(err.message); return; }
         }
-        if (!fileId) { fail("请选择或拖入 HTML 文件。"); return; }
-        nextTool = { id: editor.id || crypto.randomUUID(), name: label, type: "html", fileId, categoryId: editor.categoryId };
+        if (!fileId) { discardIcon(); fail("请选择或拖入 HTML 文件。"); return; }
+        nextTool = { id: editor.id || crypto.randomUUID(), name: label, type: "html", fileId, categoryId: editor.categoryId, iconId };
       }
       const next = structuredClone(state);
       const tools = next.tools || [];
@@ -1400,10 +1472,11 @@ function toolForm(editor) {
       const previous = index >= 0 ? tools[index] : null;
       if (index >= 0) tools[index] = nextTool; else tools.push(nextTool);
       next.tools = tools;
-      if (!persist(next)) { fail(session.notice || "保存失败。"); return; }
+      if (!persist(next)) { discardIcon(); fail(session.notice || "保存失败。"); return; }
       if (previous?.type === "html" && previous.fileId !== nextTool.fileId) {
         api.deleteToolFile(previous.fileId).catch(() => {});
       }
+      if (previous?.iconId && previous.iconId !== iconId) api.deleteIcon(previous.iconId).catch(() => {});
       session.dialog = null;
       session.editor = null;
       render();
@@ -1411,6 +1484,7 @@ function toolForm(editor) {
   },
     h("label", { class: "field", htmlFor: "tool-name" }, h("span", {}, "名称"), name),
     h("label", { class: "field", htmlFor: "tool-category" }, h("span", {}, "分类"), categorySelect),
+    iconFields,
     h("label", { class: "field", htmlFor: "tool-type" }, h("span", {}, "类型"), typeSelect),
     linkFields,
     htmlFields,
@@ -1437,8 +1511,11 @@ function toolForm(editor) {
     event.preventDefault();
     form.classList.remove("is-dragover");
     const files = Array.from(event.dataTransfer?.files || []);
-    const htmlFile = files.find((item) => /\.html?$/i.test(item.name)) || files[0];
-    await loadHtmlFile(htmlFile, true);
+    const iconFile = files.find(isIconFile);
+    const htmlFile = files.find((item) => /\.html?$/i.test(item.name));
+    if (iconFile) await loadIconFile(iconFile, true);
+    else if (htmlFile) await loadHtmlFile(htmlFile, true);
+    else error.textContent = "请选择 HTML 文件或图片图标。";
   });
   return form;
 }

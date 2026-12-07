@@ -45,15 +45,16 @@ export function normalizeTool(value) {
   const name = typeof value.name === "string" ? value.name.trim().slice(0, 40) : "";
   if (!id || !name) return null;
   const categoryId = typeof value.categoryId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.categoryId) ? value.categoryId : "";
+  const iconId = typeof value.iconId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.iconId) ? value.iconId : "";
   if (value.type === "link") {
     const url = typeof value.url === "string" ? value.url.trim() : "";
     if (!url || url.length > 2000) return null;
-    return { id, name, type: "link", url, categoryId };
+    return { id, name, type: "link", url, categoryId, iconId };
   }
   if (value.type === "html") {
     const fileId = typeof value.fileId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.fileId) ? value.fileId : "";
     if (!fileId) return null;
-    return { id, name, type: "html", fileId, categoryId };
+    return { id, name, type: "html", fileId, categoryId, iconId };
   }
   return null;
 }

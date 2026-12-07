@@ -201,15 +201,17 @@ test("tools keep valid categories and old tools fall back to default", () => {
   const state = defaultState();
   state.seenCover = true;
   state.categories.push({ id: "work", name: "工作", parentId: "" });
-  state.tools.push({ id: "t1", name: "Stock", type: "link", url: "https://example.com", categoryId: "work" });
-  state.tools.push({ id: "t2", name: "Legacy", type: "link", url: "https://example.org" });
+  state.tools.push({ id: "t1", name: "Stock", type: "link", url: "https://example.com", categoryId: "work", iconId: "icon_1" });
+  state.tools.push({ id: "t2", name: "Legacy", type: "link", url: "https://example.org", iconId: "bad icon!" });
   const parsed = parseStored(JSON.stringify(state));
   assert.deepEqual(parsed.state.categories, [
     { id: "default", name: "默认", parentId: "" },
     { id: "work", name: "工作", parentId: "" },
   ]);
   assert.equal(parsed.state.tools[0].categoryId, "work");
+  assert.equal(parsed.state.tools[0].iconId, "icon_1");
   assert.equal(parsed.state.tools[1].categoryId, "default");
+  assert.equal(parsed.state.tools[1].iconId, "");
 
   const legacy = {
     ...JSON.parse(JSON.stringify(state)),
