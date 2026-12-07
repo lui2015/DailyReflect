@@ -1092,34 +1092,19 @@ function categoryTabs(tools, filterCategories) {
 }
 
 function renderAllToolsTab() {
-  const tools = toolList();
-  const filterCategories = topCategories();
   const url = "https://www.luliming.xyz/tools/";
   return h("div", { class: "app" },
     sidebar({ actions: browseActions(), tabs: false }),
     chrome({ actions: browseActions() }),
     h("main", { class: "stage stage-all-tools", id: "content", tabindex: "-1" },
-      notice(),
-      categoryTabs(tools, filterCategories),
-      h("section", { class: "panel all-tools-panel" },
-        h("div", { class: "all-tools-head" },
-          h("div", {},
-            h("h1", { class: "kicker" }, "所有工具"),
-            h("p", { class: "fine-print" }, "完整工具站嵌在这里，方便随手翻开。")),
-          h("a", {
-            class: "btn btn-small",
-            href: url,
-            target: "_blank",
-            rel: "noopener noreferrer",
-          }, "新标签打开")),
-        h("div", { class: "all-tools-frame" },
-          h("iframe", {
-            src: url,
-            title: "所有工具",
-            loading: "lazy",
-            allow: "fullscreen",
-            referrerpolicy: "no-referrer",
-          })))),
+      h("div", { class: "all-tools-frame" },
+        h("iframe", {
+          src: url,
+          title: "所有工具",
+          loading: "lazy",
+          allow: "fullscreen",
+          referrerpolicy: "no-referrer",
+        }))),
     bottomTabs());
 }
 
@@ -2198,7 +2183,8 @@ function render() {
           : session.view === "settings"
             ? renderSettings()
             : renderBrowse();
-  const showDecor = session.view === "cover" || session.view === "browse";
+  const allToolsActive = session.section === "tools" && session.categoryFilter === ALL_TOOLS_TAB;
+  const showDecor = session.view === "cover" || (session.view === "browse" && !allToolsActive);
   const shell = h("div", {}, view, ...(showDecor ? decoration() : []));
   if (session.dialog) shell.inert = true;
   const root = document.getElementById("app");
