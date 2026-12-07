@@ -1131,31 +1131,47 @@ function renderTools() {
     session.categoryFilter = "all";
   }
   const shown = visibleCategories();
-  const groups = tools.length
-    ? shown.map((category) => {
-        const items = toolsInCategory(category.id);
-        const childCount = category.parentId ? 0 : childCategories(category.id).length;
-        const count = category.parentId ? items.length : categoryTotal(category.id);
-        return h("section", { class: category.parentId ? "tool-group tool-subgroup" : "tool-group" },
-          h("div", { class: "tool-group-head" },
-            h("h2", {}, `${category.parentId ? "↳ " : ""}${category.name}（${count}）`)),
-          items.length
-            ? h("div", { class: "tool-grid" }, items.map(toolCard))
-            : childCount
-              ? h("p", { class: "fine-print" }, "工具在下面的二级分类里。")
-              : h("p", { class: "fine-print" }, "这一组还没有工具。"));
-      })
-    : h("article", { class: "panel" },
+  const topShown = shown.filter((category) => !category.parentId);
+  const standalone = shown.filter((category) => category.parentId && !topShown.some((top) => top.id === category.parentId));
+  const sections = tools.length
+    ? [
+        ...topShown.map((top) => renderToolSection(top, shown.filter((category) => category.parentId === top.id))),
+        ...standalone.map((child) => h("section", { class: "tool-section tool-section-single" }, renderToolGroup(child, true))),
+      ]
+    : [h("article", { class: "tool-empty-panel" },
         h("p", { class: "empty-copy" }, "这里还没有工具。"),
-        h("p", { class: "fine-print" }, "到「管理工具」里可以新增分类、添加网址或上传 HTML。"));
+        h("p", { class: "fine-print" }, "到「管理工具」里可以新增分类、添加网址或上传 HTML。"))];
   return h("div", { class: "app" },
     sidebar({ actions: browseActions(), tabs: false }),
     chrome({ actions: browseActions() }),
     h("main", { class: "stage", id: "content", tabindex: "-1" },
       notice(),
       categoryTabs(tools, filterCategories),
-      groups),
+      h("div", { class: "tool-library" }, sections)),
     bottomTabs());
+}
+
+function renderToolGroup(category, nested = false) {
+  const items = toolsInCategory(category.id);
+  const children = nested ? [] : childCategories(category.id);
+  const count = nested ? items.length : categoryTotal(category.id);
+  return h("section", { class: nested ? "tool-group tool-subgroup" : "tool-group" },
+    h("div", { class: "tool-group-head" },
+      h("h2", {}, category.name),
+      h("span", { class: "tool-count" }, `${count} 个工具`)),
+    items.length
+      ? h("div", { class: "tool-grid" }, items.map(toolCard))
+      : children.length
+        ? h("p", { class: "tool-empty" }, "工具在下面的二级分类里。")
+        : h("p", { class: "tool-empty" }, "这一组还没有工具。"));
+}
+
+function renderToolSection(category, children) {
+  return h("section", { class: "tool-section" },
+    renderToolGroup(category),
+    children.length
+      ? h("div", { class: "tool-subgroups" }, children.map((child) => renderToolGroup(child, true)))
+      : null);
 }
 
 function iconUrl(id) {
@@ -1178,7 +1194,9 @@ function toolCard(tool) {
   },
     toolIcon(tool),
     h("span", { class: "tool-name" }, tool.name),
-    h("span", { class: "tool-type" }, tool.type === "link" ? "网页" : "HTML"));
+    h("span", { class: "tool-card-foot" },
+      h("span", { class: "tool-type" }, tool.type === "link" ? "网页" : "HTML"),
+      h("span", { class: "tool-open", "aria-hidden": "true" }, "↗")));
 }
 
 function renderBrowse() {
