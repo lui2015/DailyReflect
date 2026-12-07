@@ -936,7 +936,6 @@ body.is-resizing-y, body.is-resizing-y * { cursor: row-resize; }
 
 @media (min-width: 1280px) {
   .decor { display: block; }
-  body.has-canvas .decor { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
