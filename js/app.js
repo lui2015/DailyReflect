@@ -177,7 +177,16 @@ function openDialog(options) {
   render();
 }
 
+function openFormDialog({ title, form, confirmLabel = "保存" }) {
+  session.focusReturn = document.activeElement;
+  session.dialog = { title, form, confirmLabel, cancelLabel: "取消", formDialog: true };
+  render();
+}
+
 function closeDialog() {
+  if (session.dialog?.formDialog && ["tool", "category"].includes(session.editor?.kind)) {
+    session.editor = null;
+  }
   session.dialog = null;
   render();
 }
@@ -1124,8 +1133,11 @@ function renderBrowse() {
 
 function renderToolsManage() {
   const tools = toolList();
-  const categoryRow = (category, child = false) => h("li", { class: child ? "block-row tool-manage-row is-child" : "block-row tool-manage-row" },
-    h("span", {}, `${child ? "↳ " : ""}${category.name}（${child ? toolsInCategory(category.id).length : categoryTotal(category.id)}）`),
+  const categoryRow = (category, child = false) => h("li", { class: child ? "manage-row is-child" : "manage-row" },
+    h("span", { class: "manage-row-mark", "aria-hidden": "true" }, child ? "↳" : "◆"),
+    h("div", { class: "manage-row-main" },
+      h("span", { class: "manage-row-name" }, category.name),
+      h("span", { class: "manage-row-meta" }, `${child ? "二级分类" : "一级分类"} · ${child ? toolsInCategory(category.id).length : categoryTotal(category.id)} 个工具`)),
     h("div", { class: "row-actions" },
       h("button", { type: "button", class: "btn btn-small", onclick: () => openCategoryEditor(category) }, "编辑"),
       child ? null : h("button", { type: "button", class: "btn btn-small", onclick: () => openCategoryEditor(null, category.id) }, "添加二级"),
@@ -1135,8 +1147,11 @@ function renderToolsManage() {
     categoryRows.push(categoryRow(category));
     childCategories(category.id).forEach((child) => categoryRows.push(categoryRow(child, true)));
   });
-  const toolRows = tools.map((tool) => h("li", { class: "block-row tool-manage-row" },
-    h("span", {}, `${tool.name} · ${categoryName(tool.categoryId)}（${tool.type === "link" ? "网页" : "HTML"}）`),
+  const toolRows = tools.map((tool) => h("li", { class: "manage-row" },
+    h("span", { class: "manage-row-mark tool", "aria-hidden": "true" }, tool.type === "link" ? "↗" : "▤"),
+    h("div", { class: "manage-row-main" },
+      h("span", { class: "manage-row-name" }, tool.name),
+      h("span", { class: "manage-row-meta" }, `${categoryName(tool.categoryId)} · ${tool.type === "link" ? "网页" : "HTML"}`)),
     h("div", { class: "row-actions" },
       h("button", { type: "button", class: "btn btn-small", onclick: () => openToolEditor(tool) }, "编辑"),
       h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteTool(tool) }, "删除"))));
@@ -1145,17 +1160,24 @@ function renderToolsManage() {
     chrome({ title: h("h1", { class: "brand" }, "整理 · 我的工具"), actions: organizeActions() }),
     h("main", { class: "stage", id: "content" },
       notice(),
+      h("div", { class: "tool-manage-intro" },
+        h("h1", { class: "kicker" }, "管理工具"),
+        h("p", { class: "fine-print" }, "分类和工具都在这里集中管理，新增与编辑会直接弹出表单。")),
       h("div", { class: "add-row" },
         h("button", { type: "button", class: "btn btn-primary", onclick: () => openToolEditor(null) }, "添加工具"),
         h("button", { type: "button", class: "btn", onclick: () => openCategoryEditor(null) }, "新增分类")),
       h("section", { class: "panel manage-list" },
-        h("p", { class: "fine-print" }, "分类"),
-        h("ul", { class: "rows" }, categoryRows)),
-      tools.length
-        ? h("section", { class: "panel manage-list" },
-            h("p", { class: "fine-print" }, "工具"),
-            h("ul", { class: "rows" }, toolRows))
-        : h("article", { class: "panel" }, h("p", { class: "empty-copy" }, "这里还没有工具。"))),
+        h("div", { class: "manage-list-head" },
+          h("h2", {}, "分类"),
+          h("span", { class: "manage-count" }, `${topCategories().length} 个一级 · ${categoryList().length - topCategories().length} 个二级`)),
+        h("ul", { class: "rows manage-rows" }, categoryRows)),
+      h("section", { class: "panel manage-list" },
+        h("div", { class: "manage-list-head" },
+          h("h2", {}, "工具"),
+          h("span", { class: "manage-count" }, `${tools.length} 个`)),
+        tools.length
+          ? h("ul", { class: "rows manage-rows" }, toolRows)
+          : h("p", { class: "empty-copy" }, "这里还没有工具。"))),
     bottomTabs());
 }
 
@@ -1237,7 +1259,7 @@ function openToolEditor(tool) {
   const preferred = session.categoryFilter !== "all" && categories.some((category) => category.id === session.categoryFilter)
     ? session.categoryFilter
     : categories[0]?.id || "default";
-  session.editor = {
+  const editor = {
     kind: "tool",
     id: tool?.id || null,
     name: tool?.name || "",
@@ -1248,20 +1270,8 @@ function openToolEditor(tool) {
     fileName: "",
     categoryId: tool?.categoryId || preferred,
   };
-  session.view = "tool-editor";
-  render();
-}
-
-function toolEditorActions() {
-  return [
-    h("button", { type: "button", class: "btn btn-small", onclick: () => confirmLeave(() => {
-      session.editor = null;
-      session.section = "tools";
-      session.view = "browse";
-      render();
-    }) }, "取消"),
-    h("button", { type: "submit", class: "btn btn-primary btn-small", form: "tool-form" }, "保存"),
-  ];
+  session.editor = editor;
+  openFormDialog({ title: editor.id ? "编辑工具" : "添加工具", form: toolForm(editor) });
 }
 
 function confirmDeleteTool(tool) {
@@ -1278,8 +1288,7 @@ function confirmDeleteTool(tool) {
   });
 }
 
-function renderToolEditor() {
-  const editor = session.editor;
+function toolForm(editor) {
   const name = h("input", { type: "text", id: "tool-name", value: editor.name, maxlength: "40", placeholder: "工具名称" });
   const url = h("input", { type: "text", id: "tool-url", value: editor.url, placeholder: "https://example.com" });
   const file = h("input", { type: "file", id: "tool-file", accept: ".html,.htm,text/html" });
@@ -1288,12 +1297,12 @@ function renderToolEditor() {
     onchange: (event) => { editor.categoryId = event.target.value; },
   }, categoryOptions());
   categorySelect.value = editor.categoryId;
-  const error = h("p", { class: "fine-print", role: "alert" }, "");
+  const error = h("p", { class: "form-error", role: "alert" }, "");
   const linkFields = h("div", { class: "tool-fields" },
     h("label", { class: "field", htmlFor: "tool-url" }, h("span", {}, "网页地址"), url));
   const htmlFields = h("div", { class: "tool-fields" },
     h("label", { class: "field", htmlFor: "tool-file" }, h("span", {}, "选择 HTML 文件（不超过 2MB）"), file),
-    editor.fileId ? h("p", { class: "fine-print" }, "已上传过一个 HTML，重新选择文件即可替换。") : null);
+    editor.fileId ? h("p", { class: "field-hint" }, "已上传过一个 HTML，重新选择文件即可替换。") : null);
   const typeSelect = h("select", { id: "tool-type", onchange: (event) => {
     editor.type = event.target.value;
     linkFields.hidden = editor.type !== "link";
@@ -1308,6 +1317,14 @@ function renderToolEditor() {
     const chosen = file.files?.[0];
     if (!chosen) return;
     error.textContent = "";
+    if (!/\.html?$/i.test(chosen.name)) {
+      error.textContent = "请选择 HTML 文件。";
+      return;
+    }
+    if (chosen.size > 2 * 1024 * 1024) {
+      error.textContent = "文件不能超过 2MB。";
+      return;
+    }
     try {
       editor.fileName = chosen.name;
       editor.fileData = await new Promise((resolve, reject) => {
@@ -1320,26 +1337,37 @@ function renderToolEditor() {
       error.textContent = err.message;
     }
   });
-  const form = h("form", {
+  return h("form", {
     id: "tool-form", class: "tool-form",
     onsubmit: async (event) => {
       event.preventDefault();
       error.textContent = "";
+      const submitButton = document.querySelector('button[type="submit"][form="tool-form"]');
+      const setBusy = (busy) => {
+        if (!submitButton) return;
+        submitButton.disabled = busy;
+        submitButton.textContent = busy ? "保存中…" : "保存";
+      };
+      const fail = (message) => {
+        error.textContent = message;
+        setBusy(false);
+      };
+      setBusy(true);
       const label = name.value.trim();
-      if (!label) { error.textContent = "给工具起个名字。"; return; }
+      if (!label) { fail("给工具起个名字。"); return; }
       let nextTool;
       if (editor.type === "link") {
         const result = normalizeUrl(url.value);
-        if (!result.ok) { error.textContent = result.message; return; }
+        if (!result.ok) { fail(result.message); return; }
         nextTool = { id: editor.id || crypto.randomUUID(), name: label, type: "link", url: result.url, categoryId: editor.categoryId };
       } else {
         let fileId = editor.fileId;
         if (editor.fileData) {
           try {
             fileId = (await api.uploadHtml(editor.fileData, editor.fileName)).id;
-          } catch (err) { error.textContent = err.message; return; }
+          } catch (err) { fail(err.message); return; }
         }
-        if (!fileId) { error.textContent = "请选择 HTML 文件。"; return; }
+        if (!fileId) { fail("请选择 HTML 文件。"); return; }
         nextTool = { id: editor.id || crypto.randomUUID(), name: label, type: "html", fileId, categoryId: editor.categoryId };
       }
       const next = structuredClone(state);
@@ -1348,13 +1376,12 @@ function renderToolEditor() {
       const previous = index >= 0 ? tools[index] : null;
       if (index >= 0) tools[index] = nextTool; else tools.push(nextTool);
       next.tools = tools;
-      if (!persist(next)) return;
+      if (!persist(next)) { fail(session.notice || "保存失败。"); return; }
       if (previous?.type === "html" && previous.fileId !== nextTool.fileId) {
         api.deleteToolFile(previous.fileId).catch(() => {});
       }
+      session.dialog = null;
       session.editor = null;
-      session.section = "tools";
-      session.view = "browse";
       render();
     },
   },
@@ -1364,34 +1391,20 @@ function renderToolEditor() {
     linkFields,
     htmlFields,
     error);
-  return h("div", { class: "app" },
-    sidebar({ title: editor.id ? "编辑工具" : "添加工具", actions: toolEditorActions() }),
-    chrome({ title: h("h1", { class: "brand" }, editor.id ? "编辑工具" : "添加工具"), actions: toolEditorActions() }),
-    h("main", { class: "stage", id: "content" }, notice(), form),
-    bottomTabs());
 }
 
 function openCategoryEditor(category, parentId = "") {
-  session.editor = {
+  const editor = {
     kind: "category",
     id: category?.id || null,
     name: category?.name || "",
     parentId: category?.parentId || parentId,
   };
-  session.view = "category-editor";
-  render();
-}
-
-function categoryEditorActions() {
-  return [
-    h("button", { type: "button", class: "btn btn-small", onclick: () => confirmLeave(() => {
-      session.editor = null;
-      session.section = "tools";
-      session.view = "browse";
-      render();
-    }) }, "取消"),
-    h("button", { type: "submit", class: "btn btn-primary btn-small", form: "category-form" }, "保存"),
-  ];
+  const heading = editor.id
+    ? (editor.parentId ? "编辑二级分类" : "编辑一级分类")
+    : (editor.parentId ? "新增二级分类" : "新增一级分类");
+  session.editor = editor;
+  openFormDialog({ title: heading, form: categoryForm(editor) });
 }
 
 function confirmDeleteCategory(category) {
@@ -1429,11 +1442,7 @@ function confirmDeleteCategory(category) {
   });
 }
 
-function renderCategoryEditor() {
-  const editor = session.editor;
-  const heading = editor.id
-    ? (editor.parentId ? "编辑二级分类" : "编辑一级分类")
-    : (editor.parentId ? "新增二级分类" : "新增一级分类");
+function categoryForm(editor) {
   const name = h("input", { type: "text", id: "category-name", value: editor.name, maxlength: "20", placeholder: "分类名称" });
   const excluded = new Set([editor.id, ...(editor.id ? categoryDescendantIds(editor.id) : [])].filter(Boolean));
   const parent = h("select", { id: "category-parent" },
@@ -1441,8 +1450,8 @@ function renderCategoryEditor() {
     topCategories().filter((category) => !excluded.has(category.id))
       .map((category) => h("option", { value: category.id }, category.name)));
   parent.value = editor.parentId && topCategories().some((category) => category.id === editor.parentId) ? editor.parentId : "";
-  const error = h("p", { class: "fine-print", role: "alert" }, "");
-  const form = h("form", {
+  const error = h("p", { class: "form-error", role: "alert" }, "");
+  return h("form", {
     id: "category-form", class: "tool-form",
     onsubmit: (event) => {
       event.preventDefault();
@@ -1471,21 +1480,16 @@ function renderCategoryEditor() {
         session.categoryFilter = id;
       }
       next.categories = categories;
-      if (!persist(next)) return;
+      if (!persist(next)) { error.textContent = session.notice || "保存失败。"; return; }
+      session.dialog = null;
       session.editor = null;
-      session.section = "tools";
-      session.view = "browse";
       render();
     },
   },
     h("label", { class: "field", htmlFor: "category-name" }, h("span", {}, "分类名称"), name),
     h("label", { class: "field", htmlFor: "category-parent" }, h("span", {}, "层级"), parent),
+    h("p", { class: "field-hint" }, "一级分类可以直接放工具；二级分类挂在已有的一级分类下。"),
     error);
-  return h("div", { class: "app" },
-    sidebar({ title: heading, actions: categoryEditorActions() }),
-    chrome({ title: h("h1", { class: "brand" }, heading), actions: categoryEditorActions() }),
-    h("main", { class: "stage", id: "content" }, notice(), form),
-    bottomTabs());
 }
 
 function renderEditor() {
@@ -1910,6 +1914,20 @@ function clearAll() {
 function renderDialog() {
   const dialog = session.dialog;
   if (!dialog) return null;
+  if (dialog.formDialog) {
+    return h("div", {
+      class: "dialog-back",
+      onclick: (event) => { if (event.target === event.currentTarget) closeDialog(); },
+    },
+      h("div", { role: "dialog", class: "dialog dialog-form", "aria-modal": "true", "aria-labelledby": "dialog-title" },
+        h("div", { class: "dialog-head" },
+          h("h2", { id: "dialog-title" }, dialog.title),
+          h("button", { type: "button", class: "dialog-close", "aria-label": "关闭", onclick: closeDialog }, "×")),
+        dialog.form,
+        h("div", { class: "dialog-actions" },
+          h("button", { type: "button", class: "btn", "data-dialog-cancel": "true", onclick: closeDialog }, dialog.cancelLabel),
+          h("button", { type: "submit", class: "btn btn-primary", form: dialog.form.id }, dialog.confirmLabel))));
+  }
   return h("div", { class: "dialog-back" },
     h("div", { role: "dialog", class: "dialog", "aria-modal": "true", "aria-labelledby": "dialog-text" },
       h("p", { id: "dialog-text" }, dialog.message),
@@ -1947,17 +1965,13 @@ function render() {
     ? renderLogin()
     : session.view === "cover"
       ? renderCover()
-    : session.view === "organize"
-      ? renderOrganize()
+      : session.view === "organize"
+        ? renderOrganize()
         : session.view === "edit"
           ? renderEditor()
-          : session.view === "tool-editor"
-            ? renderToolEditor()
-            : session.view === "category-editor"
-              ? renderCategoryEditor()
-              : session.view === "settings"
-          ? renderSettings()
-          : renderBrowse();
+          : session.view === "settings"
+            ? renderSettings()
+            : renderBrowse();
   const showDecor = session.view === "cover" || session.view === "browse";
   const shell = h("div", {}, view, ...(showDecor ? decoration() : []));
   if (session.dialog) shell.inert = true;
@@ -1971,8 +1985,13 @@ function render() {
     session.lastViewKey = viewKey;
     window.scrollTo(0, 0);
   }
-  if (session.dialog) document.querySelector("[data-dialog-cancel]")?.focus();
-  else if (session.focusTabId) focusSelectedTab();
+  if (session.dialog) {
+    const dialogRoot = document.querySelector("[role=dialog]");
+    const target = session.dialog.formDialog
+      ? dialogRoot?.querySelector("input:not([type=file]), select, textarea")
+      : dialogRoot?.querySelector("[data-dialog-cancel]");
+    target?.focus();
+  } else if (session.focusTabId) focusSelectedTab();
   else if (session.focusSelector) {
     document.querySelector(session.focusSelector)?.focus();
     session.focusSelector = "";
@@ -1983,7 +2002,7 @@ function trapTab(event) {
   if (event.key !== "Tab") return;
   const dialog = document.querySelector("[role=dialog]");
   if (!dialog) return;
-  const items = [...dialog.querySelectorAll("button, a, input")].filter((item) => !item.disabled);
+  const items = [...dialog.querySelectorAll("button, a, input, select, textarea")].filter((item) => !item.disabled);
   if (!items.length) return;
   const first = items[0];
   const last = items[items.length - 1];
