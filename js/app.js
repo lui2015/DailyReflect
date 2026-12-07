@@ -1,0 +1,1365 @@
+import {
+  TABS,
+  bodyLines,
+  clampText,
+  defaultState,
+  frameBox,
+  graphemes,
+  resizeFrame,
+  rotationFrom,
+  moveItem,
+  normalizeUrl,
+  parseStored,
+  tabForTime,
+  validatePeriods,
+} from "./logic.js";
+import { createStore } from "./store.js";
+
+const store = createStore(window.localStorage);
+const TITLE_MAX = 40;
+const BODY_MAX = 5000;
+const TODO_MAX = 200;
+const EMBED_WAIT = 12000;
+
+const session = {
+  view: "cover",
+  tab: "morning",
+  editor: null,
+  dialog: null,
+  notice: "",
+  unreadable: false,
+  periodDraft: null,
+  periodBaseline: "",
+  focusTabId: "",
+  focusSelector: "",
+  lastViewKey: "",
+  hintHidden: false,
+};
+
+let state = defaultState();
+let embedTimers = [];
+
+function h(tag, props, ...kids) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value == null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "dataset") Object.assign(node.dataset, value);
+    else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2).toLowerCase(), value);
+    else if (key === "value") node.value = value == null ? "" : String(value);
+    else if (key === "checked" || key === "disabled" || key === "readOnly" || key === "inert") node[key] = Boolean(value);
+    else if (key === "htmlFor") node.htmlFor = value;
+    else node.setAttribute(key, value === true ? "" : String(value));
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return node;
+}
+
+function svg(tag, props, ...kids) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value == null || value === false) continue;
+    node.setAttribute(key, value === true ? "" : String(value));
+  }
+  for (const kid of kids.flat()) if (kid) node.append(kid);
+  return node;
+}
+
+function icon(kind) {
+  const common = { fill: "none", stroke: "#3D3A45", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" };
+  if (kind === "sun") {
+    return svg("svg", { viewBox: "0 0 48 48", "aria-hidden": "true" },
+      svg("circle", { cx: "24", cy: "24", r: "7", ...common }),
+      svg("path", { d: "M24 6v5M24 37v5M6 24h5M37 24h5M12 12l3.5 3.5M32.5 32.5 36 36M36 12l-3.5 3.5M15.5 32.5 12 36", ...common }));
+  }
+  if (kind === "cloud") {
+    return svg("svg", { viewBox: "0 0 48 48", "aria-hidden": "true" },
+      svg("path", { d: "M16 34h16a8 8 0 0 0 1-15.9A10 10 0 0 0 18 16a7 7 0 0 0-2 18z", ...common }));
+  }
+  return svg("svg", { viewBox: "0 0 48 48", "aria-hidden": "true" },
+    svg("path", { d: "M24 8l3.2 9.2H37l-7.8 5.6 3 9.2L24 27.8 15.8 32l3-9.2L11 17.2h9.8z", ...common }));
+}
+
+function tabMeta(id) {
+  return TABS.find((tab) => tab.id === id) || TABS[0];
+}
+
+function visibleBlocks(id = session.tab) {
+  return state.tabs[id].blocks.filter((block) => !block.hidden);
+}
+
+function isSingleFit() {
+  const blocks = visibleBlocks();
+  return blocks.length === 1 && blocks[0].type === "embed" && blocks[0].embed.height === "fit";
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function summaryOf(block) {
+  if (block.title) return block.title;
+  if (block.type === "text") {
+    const line = bodyLines(block.text.body)[0];
+    return line ? clampText(line, 42) : "一段文字";
+  }
+  return hostOf(block.embed.url);
+}
+
+function messageFor(error) {
+  if (error?.code === "protected") return "这份本机记录认不出来，原来的内容还留着。可以在设置里清除后重新开始。";
+  return "这一格没能留下，请检查浏览器是否禁止了本站存储";
+}
+
+function persist(next) {
+  try {
+    store.save(next);
+    state = next;
+    if (!session.unreadable) session.notice = "";
+    return true;
+  } catch (error) {
+    session.notice = messageFor(error);
+    return false;
+  }
+}
+
+function editorSnapshot(editor) {
+  if (!editor) return "";
+  if (editor.kind === "text") {
+    return JSON.stringify({
+      title: editor.title,
+      body: editor.body,
+      todos: editor.todos.map((todo) => ({ id: todo.id, label: todo.label, done: todo.done })),
+    });
+  }
+  return JSON.stringify({ title: editor.title, url: editor.url, height: editor.height });
+}
+
+function isDirty() {
+  if (session.view === "edit" && session.editor) return editorSnapshot(session.editor) !== session.editor.baseline;
+  if (session.view === "settings" && session.periodDraft) {
+    return JSON.stringify(session.periodDraft) !== session.periodBaseline;
+  }
+  return false;
+}
+
+function openDialog(options) {
+  session.focusReturn = document.activeElement;
+  session.dialog = options;
+  render();
+}
+
+function closeDialog() {
+  session.dialog = null;
+  render();
+}
+
+function confirmLeave(action) {
+  if (!isDirty()) {
+    action();
+    return;
+  }
+  openDialog({
+    message: "这一格还没保存。",
+    confirmLabel: "放弃",
+    cancelLabel: "留下",
+    tone: "danger",
+    onConfirm: () => {
+      session.editor = null;
+      session.periodDraft = null;
+      action();
+    },
+  });
+}
+
+function goBrowse() {
+  session.view = "browse";
+  session.editor = null;
+  session.periodDraft = null;
+  render();
+}
+
+function switchTab(id) {
+  const fromTab = Boolean(document.activeElement?.getAttribute?.("data-tab"));
+  confirmLeave(() => {
+    session.tab = id;
+    if (session.view !== "organize") session.view = "browse";
+    const next = structuredClone(state);
+    next.lastTab = id;
+    persist(next);
+    if (fromTab) session.focusTabId = id;
+    render();
+  });
+}
+
+function openTextEditor(block) {
+  const todos = block ? block.text.todos.map((todo) => ({ ...todo })) : [];
+  session.editor = {
+    kind: "text",
+    id: block?.id || null,
+    title: block?.title || "",
+    body: block?.text.body || "",
+    todos,
+    preview: false,
+    error: "",
+  };
+  session.editor.baseline = editorSnapshot(session.editor);
+  session.view = "edit";
+  render();
+}
+
+function openEmbedEditor(block) {
+  const height = block?.embed.height || (visibleBlocks().length === 0 ? "fit" : "half");
+  session.editor = {
+    kind: "embed",
+    id: block?.id || null,
+    title: block?.title || "",
+    url: block?.embed.url || "",
+    height,
+    error: "",
+  };
+  session.editor.baseline = editorSnapshot(session.editor);
+  session.view = "edit";
+  render();
+}
+
+function openSettings() {
+  confirmLeave(() => {
+    session.periodDraft = {
+      morning: state.periods.morning.start,
+      noon: state.periods.noon.start,
+      evening: state.periods.evening.start,
+    };
+    session.periodBaseline = JSON.stringify(session.periodDraft);
+    session.view = "settings";
+    render();
+  });
+}
+
+function saveTextEditor() {
+  const editor = session.editor;
+  if (!editor.body.trim()) {
+    editor.error = "先写一点正文。";
+    render();
+    return;
+  }
+  const existing = editor.id ? state.tabs[session.tab].blocks.find((block) => block.id === editor.id) : null;
+  const block = {
+    id: editor.id || crypto.randomUUID(),
+    type: "text",
+    title: clampText(editor.title.trim(), TITLE_MAX),
+    hidden: existing?.hidden === true,
+    text: {
+      body: clampText(editor.body, BODY_MAX),
+      todos: editor.todos
+        .map((todo) => ({ id: todo.id, label: clampText(todo.label.trim(), TODO_MAX), done: todo.done === true }))
+        .filter((todo) => todo.label)
+        .slice(0, 50),
+    },
+  };
+  const next = structuredClone(state);
+  const blocks = next.tabs[session.tab].blocks;
+  const index = blocks.findIndex((item) => item.id === block.id);
+  if (index >= 0) blocks[index] = block;
+  else blocks.push(block);
+  if (!persist(next)) {
+    editor.error = session.notice;
+    render();
+    return;
+  }
+  goBrowse();
+}
+
+function embedFields(existing, url, height) {
+  const embed = {
+    url,
+    height,
+    share: existing?.embed?.share || 1,
+  };
+  if (existing?.embed?.flow === "below") embed.flow = "below";
+  if (existing?.embed?.panelHeight) embed.panelHeight = existing.embed.panelHeight;
+  const box = frameBox(existing?.embed);
+  if (box) Object.assign(embed, box);
+  return embed;
+}
+
+function saveEmbedEditor() {
+  const editor = session.editor;
+  const normalized = normalizeUrl(editor.url);
+  if (!normalized.ok) {
+    editor.error = normalized.message;
+    render();
+    return;
+  }
+  const existing = editor.id ? state.tabs[session.tab].blocks.find((block) => block.id === editor.id) : null;
+  const block = {
+    id: editor.id || crypto.randomUUID(),
+    type: "embed",
+    title: clampText(editor.title.trim(), TITLE_MAX),
+    hidden: existing?.hidden === true,
+    embed: embedFields(existing, normalized.url, editor.height),
+  };
+  const next = structuredClone(state);
+  const blocks = next.tabs[session.tab].blocks;
+  const index = blocks.findIndex((item) => item.id === block.id);
+  if (index >= 0) blocks[index] = block;
+  else blocks.push(block);
+  if (!persist(next)) {
+    editor.error = session.notice;
+    render();
+    return;
+  }
+  goBrowse();
+}
+
+function toggleHidden(id) {
+  const next = structuredClone(state);
+  const block = next.tabs[session.tab].blocks.find((item) => item.id === id);
+  if (!block) return;
+  block.hidden = !block.hidden;
+  persist(next);
+  render();
+}
+
+function deleteBlock(id) {
+  openDialog({
+    message: "删掉这一格？删了就找不回来了。",
+    confirmLabel: "删掉",
+    cancelLabel: "取消",
+    tone: "danger",
+    onConfirm: () => {
+      const next = structuredClone(state);
+      next.tabs[session.tab].blocks = next.tabs[session.tab].blocks.filter((block) => block.id !== id);
+      persist(next);
+      render();
+    },
+  });
+}
+
+function reorder(fromId, toId) {
+  const next = structuredClone(state);
+  next.tabs[session.tab].blocks = moveItem(next.tabs[session.tab].blocks, fromId, toId);
+  persist(next);
+  render();
+}
+
+function moveBy(id, delta) {
+  const blocks = state.tabs[session.tab].blocks;
+  const index = blocks.findIndex((block) => block.id === id);
+  const target = blocks[index + delta];
+  if (!target) return;
+  reorder(id, target.id);
+}
+
+function toggleTodo(blockId, todoId, done) {
+  const next = structuredClone(state);
+  const block = next.tabs[session.tab].blocks.find((item) => item.id === blockId);
+  const todo = block?.text.todos.find((item) => item.id === todoId);
+  if (!todo) return;
+  todo.done = done;
+  if (!persist(next)) render();
+}
+
+function clearEmbedTimers() {
+  embedTimers.forEach((timer) => clearTimeout(timer));
+  embedTimers = [];
+}
+
+function frameLooksBlocked(iframe) {
+  try {
+    const href = iframe.contentWindow?.location?.href || "";
+    return !href || href === "about:blank" || href === window.location.href;
+  } catch {
+    return false;
+  }
+}
+
+function openLink(url) {
+  return h("a", { class: "btn btn-small", href: url, target: "_blank", rel: "noopener noreferrer" }, "新标签打开");
+}
+
+function fallback(url, message) {
+  return h("div", { class: "embed-fallback" }, h("p", {}, message), openLink(url));
+}
+
+function mountFrame(frame, url, title) {
+  if (!navigator.onLine) {
+    frame.append(fallback(url, "现在没有网络"));
+    return;
+  }
+  const status = h("div", { class: "embed-status" }, h("p", {}, "正在打开这个网页…"));
+  const iframe = document.createElement("iframe");
+  iframe.title = title || "嵌入的网页";
+  iframe.setAttribute(
+    "sandbox",
+    "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-downloads",
+  );
+  iframe.referrerPolicy = "no-referrer";
+  iframe.src = url;
+  frame.append(status, iframe);
+  let settled = false;
+  const finish = (mode) => {
+    if (settled) return;
+    settled = true;
+    window.clearTimeout(timer);
+    if (mode === "ok") {
+      status.remove();
+      return;
+    }
+    iframe.remove();
+    status.replaceWith(fallback(url, "这个网页不愿意被嵌在这里。"));
+  };
+  const timer = window.setTimeout(() => finish("fail"), EMBED_WAIT);
+  embedTimers.push(timer);
+  iframe.addEventListener("load", () => finish(frameLooksBlocked(iframe) ? "fail" : "ok"));
+  iframe.addEventListener("error", () => finish("fail"));
+}
+
+function appendLines(node, text) {
+  const lines = bodyLines(text);
+  lines.forEach((line, index) => {
+    if (index > 0) node.append(h("br"));
+    if (line === "") node.append(h("br"));
+    else node.append(document.createTextNode(line));
+  });
+}
+
+function textBody(block, { interactive }) {
+  const wrap = h("div");
+  if (block.title) wrap.append(h("h2", { class: "panel-title" }, block.title));
+  const prose = h("div", { class: "prose" });
+  appendLines(prose, block.text.body);
+  wrap.append(prose);
+  if (block.text.todos.length) {
+    wrap.append(h("ul", { class: "todos" }, block.text.todos.map((todo) => {
+      const box = h("input", {
+        type: "checkbox",
+        id: `todo-${block.id}-${todo.id}`,
+        checked: todo.done,
+        disabled: !interactive,
+      });
+      if (interactive) box.addEventListener("change", () => toggleTodo(block.id, todo.id, box.checked));
+      return h("li", { class: todo.done ? "is-done" : "" }, h("label", {}, box, h("span", {}, todo.label)));
+    })));
+  }
+  return wrap;
+}
+
+function textPanel(block) {
+  return h("article", { class: "panel" }, textBody(block, { interactive: true }));
+}
+
+function embedPanel(block) {
+  const frame = h("div", { class: "embed-frame", "data-height": block.embed.height });
+  const panel = h("article", { class: "panel embed-panel free-frame", "data-id": block.id },
+    h("button", { type: "button", class: "rotate-knob", "aria-label": "拖动旋转", title: "拖动旋转" }),
+    h("div", { class: "panel-head frame-move" },
+      h("span", { class: "grip", "aria-hidden": "true" }, Array.from({ length: 6 }, () => h("span"))),
+      h("h2", { class: "panel-title" }, block.title || hostOf(block.embed.url)),
+      openLink(block.embed.url)),
+    frame,
+    ...["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((dir) => h("span", {
+      class: "resize-handle",
+      "data-dir": dir,
+      role: "separator",
+      "aria-label": "拖动改大小",
+      title: "拖动改大小",
+    })));
+  mountFrame(frame, block.embed.url, block.title || hostOf(block.embed.url));
+  bindMove(panel.querySelector(".frame-move"), block.id);
+  bindRotate(panel.querySelector(".rotate-knob"), block.id);
+  panel.querySelectorAll(".resize-handle").forEach((handle) => bindResize(handle, block.id, handle.dataset.dir));
+  return panel;
+}
+
+function freeCanvas(blocks) {
+  return h("div", { class: "free-canvas" }, blocks.map((block) => embedPanel(block)));
+}
+
+function bindMove(head, blockId) {
+  head.addEventListener("pointerdown", (event) => {
+    if (!desktopLayout() || event.button !== 0) return;
+    if (event.target.closest("a, button")) return;
+    event.preventDefault();
+    raiseFrame(blockId);
+    const start = { ...currentFrames()[blockId] };
+    const startX = event.clientX;
+    const startY = event.clientY;
+    document.body.classList.add("is-moving");
+    trackPointer(head, event, {
+      onMove: (ev) => {
+        liveLayout.frames[blockId] = {
+          ...start,
+          x: Math.round((start.x + ev.clientX - startX) * 10) / 10,
+          y: Math.round((start.y + ev.clientY - startY) * 10) / 10,
+        };
+        syncLayoutSheet();
+      },
+      onEnd: () => {
+        document.body.classList.remove("is-moving");
+        commitFrames();
+      },
+    });
+  });
+}
+
+function bindResize(handle, blockId, dir) {
+  handle.addEventListener("pointerdown", (event) => {
+    if (!desktopLayout() || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    raiseFrame(blockId);
+    const start = { ...currentFrames()[blockId] };
+    const startX = event.clientX;
+    const startY = event.clientY;
+    document.body.classList.add("is-resizing");
+    trackPointer(handle, event, {
+      onMove: (ev) => {
+        liveLayout.frames[blockId] = resizeFrame(start, dir, ev.clientX - startX, ev.clientY - startY);
+        syncLayoutSheet();
+      },
+      onEnd: () => {
+        document.body.classList.remove("is-resizing");
+        commitFrames();
+      },
+    });
+  });
+}
+
+function bindRotate(knob, blockId) {
+  knob.addEventListener("pointerdown", (event) => {
+    if (!desktopLayout() || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    raiseFrame(blockId);
+    document.body.classList.add("is-rotating");
+    trackPointer(knob, event, {
+      onMove: (ev) => {
+        const frame = currentFrames()[blockId];
+        const origin = canvasOrigin();
+        liveLayout.frames[blockId] = {
+          ...frame,
+          rotate: rotationFrom(origin.left + frame.x, origin.top + frame.y, ev.clientX, ev.clientY),
+        };
+        syncLayoutSheet();
+      },
+      onEnd: () => {
+        document.body.classList.remove("is-rotating");
+        commitFrames();
+      },
+    });
+  });
+  knob.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const frame = currentFrames()[blockId];
+    if (!frame) return;
+    liveLayout.frames[blockId] = { ...frame, rotate: 0 };
+    commitFrames();
+  });
+}
+
+function raiseFrame(blockId) {
+  const frames = currentFrames();
+  const top = Math.max(1, ...Object.values(frames).map((frame) => frame.z || 1)) + 1;
+  liveLayout.frames[blockId] = { ...frames[blockId], z: top };
+}
+
+function canvasOrigin() {
+  const canvas = document.querySelector(".free-canvas");
+  const rect = canvas?.getBoundingClientRect();
+  return { left: rect?.left || 0, top: rect?.top || 0 };
+}
+
+function desktopLayout() {
+  return session.view === "organize" && window.innerWidth >= 1024;
+}
+
+function trackPointer(target, event, { onMove, onEnd }) {
+  target.setPointerCapture(event.pointerId);
+  const end = (ev) => {
+    target.removeEventListener("pointermove", onMove);
+    target.removeEventListener("pointerup", end);
+    target.removeEventListener("pointercancel", end);
+    onEnd(ev);
+  };
+  target.addEventListener("pointermove", onMove);
+  target.addEventListener("pointerup", end);
+  target.addEventListener("pointercancel", end);
+}
+
+function commitFrames() {
+  const next = structuredClone(state);
+  const frames = currentFrames();
+  for (const block of next.tabs[session.tab].blocks) {
+    const frame = frames[block.id];
+    if (!block.embed || !frame) continue;
+    block.embed.x = frame.x;
+    block.embed.y = frame.y;
+    block.embed.w = frame.w;
+    block.embed.h = frame.h;
+    block.embed.rotate = frame.rotate;
+    block.embed.z = frame.z || 1;
+  }
+  liveLayout.frames = {};
+  persist(next);
+  syncLayoutSheet();
+}
+
+const liveLayout = { frames: {} };
+let boardSheet = null;
+
+function stageInnerWidth() {
+  const outer = Math.min(1600, window.innerWidth);
+  const pad = window.innerWidth >= 768 ? 48 : 32;
+  return Math.max(280, outer - pad);
+}
+
+function currentFrames() {
+  const embeds = visibleBlocks().filter((block) => block.type === "embed");
+  const gap = 20;
+  const open = embeds.filter((block) => !liveLayout.frames[block.id] && !frameBox(block.embed));
+  const cols = Math.max(1, Math.min(open.length || 1, Math.floor((stageInnerWidth() + gap) / 300) || 1));
+  const width = Math.round(Math.max(220, Math.min(680, (stageInnerWidth() - gap * (cols + 1)) / Math.max(cols, 1))));
+  const height = Math.round(Math.max(280, Math.min(560, window.innerHeight - 320)));
+  const placed = embeds.map((block) => liveLayout.frames[block.id] || frameBox(block.embed)).filter(Boolean);
+  let top = 36 + height / 2;
+  if (placed.length && open.length) {
+    top = Math.max(...placed.map((frame) => frame.y + frame.h / 2)) + gap + height / 2;
+  }
+  const defaults = {};
+  open.forEach((block, index) => {
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    defaults[block.id] = {
+      x: Math.round((gap + width / 2 + col * (width + gap)) * 10) / 10,
+      y: Math.round((top + row * (height + gap)) * 10) / 10,
+      w: width,
+      h: height,
+      rotate: 0,
+      z: index + 1,
+    };
+  });
+  const frames = {};
+  for (const block of embeds) {
+    frames[block.id] = liveLayout.frames[block.id] || frameBox(block.embed) || defaults[block.id];
+  }
+  return frames;
+}
+
+function rotatedBounds(frame) {
+  const rad = (frame.rotate || 0) * Math.PI / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const corners = [[frame.w / 2, frame.h / 2], [frame.w / 2, -frame.h / 2], [-frame.w / 2, frame.h / 2], [-frame.w / 2, -frame.h / 2]];
+  let right = 0;
+  let bottom = 0;
+  for (const [localX, localY] of corners) {
+    right = Math.max(right, frame.x + localX * cos - localY * sin);
+    bottom = Math.max(bottom, frame.y + localX * sin + localY * cos);
+  }
+  return { right, bottom };
+}
+
+function syncLayoutSheet() {
+  if (!boardSheet) {
+    boardSheet = new CSSStyleSheet();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, boardSheet];
+  }
+  const frames = session.view === "browse" || session.view === "organize" ? currentFrames() : {};
+  const lines = [];
+  let right = 0;
+  let bottom = 0;
+  for (const [id, frame] of Object.entries(frames)) {
+    lines.push(`[data-id="${CSS.escape(id)}"]{--x:${frame.x}px;--y:${frame.y}px;--w:${frame.w}px;--h:${frame.h}px;--rot:${frame.rotate || 0}deg;z-index:${frame.z || 1}}`);
+    const bounds = rotatedBounds(frame);
+    right = Math.max(right, bounds.right);
+    bottom = Math.max(bottom, bounds.bottom);
+  }
+  if (lines.length) lines.push(`.free-canvas{min-height:${Math.ceil(bottom + 36)}px;min-width:${Math.ceil(Math.max(right + 24, stageInnerWidth()))}px}`);
+  boardSheet.replaceSync(lines.join("\n"));
+}
+
+function browseWide() {
+  return visibleBlocks().some((block) => block.type === "embed");
+}
+
+function emptyPanel() {
+  const meta = tabMeta(session.tab);
+  return h("article", { class: "panel" },
+    h("p", { class: "empty-copy" }, meta.empty),
+    h("div", { class: "choice-row" },
+      h("button", { type: "button", class: "btn btn-primary", onclick: () => openTextEditor(null) }, "写一段文字"),
+      h("button", { type: "button", class: "btn", onclick: () => openEmbedEditor(null) }, "贴一个网页")));
+}
+
+function hintWasDismissed() {
+  if (session.hintHidden) return true;
+  try {
+    return sessionStorage.getItem("daily-reflect-hint-hidden") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function emptyHint() {
+  if (hintWasDismissed()) return null;
+  if (!visibleBlocks().length) return null;
+  const empty = TABS.filter((tab) => tab.id !== session.tab && visibleBlocks(tab.id).length === 0);
+  if (!empty.length) return null;
+  const names = empty.map((tab) => tab.name).join("和");
+  return h("div", { class: "hint" },
+    h("p", {}, `${names}还空着，可以稍后再填。`),
+    h("button", {
+      type: "button",
+      class: "btn btn-small",
+      onclick: () => {
+        session.hintHidden = true;
+        try { sessionStorage.setItem("daily-reflect-hint-hidden", "1"); } catch { /* 提示可以下次再出现 */ }
+        render();
+      },
+    }, "知道了"));
+}
+
+function tabButton(tab) {
+  const selected = session.tab === tab.id;
+  return h("button", {
+    type: "button",
+    class: "tab",
+    role: "tab",
+    "aria-selected": selected ? "true" : "false",
+    "aria-label": tab.name,
+    "aria-controls": "content",
+    "data-tab": tab.id,
+    tabindex: selected ? "0" : "-1",
+    onclick: () => switchTab(tab.id),
+  }, tab.label);
+}
+
+function tabList(className) {
+  return h("nav", { class: className, role: "tablist", "aria-label": "一天三段" }, TABS.map(tabButton));
+}
+
+function chrome({ title, actions, tabs, wide }) {
+  return h("div", { class: wide ? "chrome chrome-wide" : "chrome" },
+    h("div", { class: "bar-inner" },
+      title || h("p", { class: "brand" }, "每日三省"),
+      h("div", { class: "bar-actions" }, actions)),
+    tabs ? tabList("tabs tabs-top") : null);
+}
+
+function notice() {
+  if (!session.notice) return null;
+  return h("div", { class: "banner", role: "alert" }, h("p", {}, session.notice));
+}
+
+function decoration() {
+  const kind = session.tab === "noon" ? "cloud" : session.tab === "evening" ? "star" : "sun";
+  return [h("div", { class: "decor decor-left", "aria-hidden": "true" }, icon(kind)), h("div", { class: "decor decor-right", "aria-hidden": "true" }, icon(kind))];
+}
+
+function renderCover() {
+  return h("main", { class: "cover", id: "content" },
+    h("section", { class: "cover-card" },
+      notice(),
+      h("h1", {}, "每日三省"),
+      h("p", { class: "lede" }, "一天三次，只看你为自己留下的那一页。"),
+      h("div", { class: "samples", "aria-hidden": "true" },
+        h("div", { class: "sample sample-morning" }, "早"),
+        h("div", { class: "sample sample-noon" }, "中"),
+        h("div", { class: "sample sample-evening" }, "晚")),
+      h("button", {
+        type: "button",
+        class: "btn btn-primary cover-start",
+        onclick: () => {
+          const next = structuredClone(state);
+          next.seenCover = true;
+          next.lastTab = tabForTime(next.periods, new Date());
+          session.tab = next.lastTab;
+          if (!persist(next)) {
+            render();
+            return;
+          }
+          session.view = "browse";
+          render();
+        },
+      }, "从现在开始")));
+}
+
+function renderBrowse() {
+  const meta = tabMeta(session.tab);
+  const blocks = visibleBlocks();
+  const wide = browseWide();
+  const texts = blocks.filter((block) => block.type === "text");
+  const embeds = blocks.filter((block) => block.type === "embed");
+  return h("div", { class: "app" },
+    chrome({
+      wide,
+      actions: [
+        h("button", { type: "button", class: "btn btn-small", onclick: () => { session.view = "organize"; render(); } }, "整理"),
+        h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置"),
+      ],
+      tabs: true,
+    }),
+    h("main", { class: wide ? "stage stage-wide" : "stage", id: "content", tabindex: "-1" },
+      notice(),
+      h("h1", { class: "kicker" }, meta.name),
+      emptyHint(),
+      texts.map((block) => textPanel(block)),
+      embeds.length ? freeCanvas(embeds) : null,
+      blocks.length ? null : emptyPanel()),
+    tabList("tabs tabs-bottom"));
+}
+
+function renderOrganize() {
+  const meta = tabMeta(session.tab);
+  const blocks = state.tabs[session.tab].blocks;
+  const embeds = visibleBlocks().filter((block) => block.type === "embed");
+  const wide = browseWide();
+  return h("div", { class: "app" },
+    chrome({
+      wide,
+      title: h("h1", { class: "brand" }, `整理 · ${meta.label}`),
+      actions: [h("button", { type: "button", class: "btn btn-primary btn-small", onclick: goBrowse }, "完成")],
+      tabs: true,
+    }),
+    h("main", { class: wide ? "stage stage-wide" : "stage", id: "content" },
+      notice(),
+      h("div", { class: "add-row" },
+        h("button", { type: "button", class: "btn btn-primary", onclick: () => openTextEditor(null) }, "写一段文字"),
+        h("button", { type: "button", class: "btn", onclick: () => openEmbedEditor(null) }, "贴一个网页")),
+      embeds.length && window.innerWidth >= 1024 ? h("p", { class: "layout-hint" }, "拖标题移动，拖四角改大小，拖上方圆点旋转。排好后点「完成」。") : null,
+      embeds.length && window.innerWidth >= 1024 ? freeCanvas(embeds) : null,
+      blocks.length > 8 ? h("p", { class: "fine-print" }, "这一页开始变长了。") : null,
+      blocks.length
+        ? h("section", { class: "panel manage-list" }, h("ul", { class: "rows" }, blocks.map((block, index) => organizeRow(block, index, blocks.length))))
+        : h("article", { class: "panel" }, h("p", { class: "empty-copy" }, meta.empty))),
+    tabList("tabs tabs-bottom"));
+}
+
+function organizeRow(block, index, total) {
+  const row = h("li", { class: "block-row" });
+  const handle = h("span", { class: "handle", draggable: "true", "aria-hidden": "true" }, Array.from({ length: 6 }, () => h("span")));
+  handle.addEventListener("dragstart", (event) => {
+    event.dataTransfer.setData("text/plain", block.id);
+    event.dataTransfer.effectAllowed = "move";
+    row.classList.add("is-dragging");
+  });
+  handle.addEventListener("dragend", () => row.classList.remove("is-dragging"));
+  row.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  });
+  row.addEventListener("drop", (event) => {
+    event.preventDefault();
+    reorder(event.dataTransfer.getData("text/plain"), block.id);
+  });
+  row.append(
+    handle,
+    h("div", { class: "summary-line" },
+      h("span", { class: "pill" }, block.type === "text" ? "文字" : "网页"),
+      h("span", { class: "summary" }, summaryOf(block)),
+      block.hidden ? h("span", { class: "badge" }, "已收起") : null),
+    h("div", { class: "row-actions" },
+      h("button", { type: "button", class: "btn btn-small", disabled: index === 0, onclick: () => moveBy(block.id, -1) }, "上移"),
+      h("button", { type: "button", class: "btn btn-small", disabled: index === total - 1, onclick: () => moveBy(block.id, 1) }, "下移"),
+      h("button", { type: "button", class: "btn btn-small", onclick: () => (block.type === "text" ? openTextEditor(block) : openEmbedEditor(block)) }, "编辑"),
+      h("button", { type: "button", class: "btn btn-small", onclick: () => toggleHidden(block.id) }, block.hidden ? "打开" : "收起"),
+      h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => deleteBlock(block.id) }, "删除")),
+  );
+  return row;
+}
+
+function bindLimited(input, max, assign, count) {
+  let composing = false;
+  const apply = () => {
+    const next = clampText(input.value, max);
+    if (next !== input.value) {
+      const pos = input.selectionStart;
+      input.value = next;
+      if (pos != null) input.setSelectionRange(Math.min(pos, next.length), Math.min(pos, next.length));
+    }
+    assign(input.value);
+    if (count) count.textContent = `${graphemes(input.value).length}/${max}`;
+  };
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; apply(); });
+  input.addEventListener("input", () => { if (!composing) apply(); else assign(input.value); });
+}
+
+function renderEditor() {
+  const editor = session.editor;
+  const creating = !editor.id;
+  const heading = editor.kind === "text"
+    ? (creating ? "写一段文字" : "改这段文字")
+    : (creating ? "贴一个网页" : "改这个网页");
+  return h("div", { class: "app" },
+    chrome({
+      title: h("h1", { class: "brand" }, heading),
+      actions: [
+        h("button", { type: "button", class: "btn btn-small", onclick: () => confirmLeave(goBrowse) }, "取消"),
+        h("button", {
+          type: "submit",
+          class: "btn btn-primary btn-small",
+          form: "editor-form",
+          "data-save": "true",
+        }, "保存"),
+      ],
+    }),
+    h("main", { class: "stage", id: "content" },
+      notice(),
+      editor.error ? h("div", { class: "banner", role: "alert" }, h("p", {}, editor.error)) : null,
+      editor.kind === "text" ? textForm(editor) : embedForm(editor)));
+}
+
+function textForm(editor) {
+  const title = h("input", { type: "text", id: "text-title", value: editor.title, autocomplete: "off" });
+  const body = h("textarea", { id: "text-body" });
+  body.value = editor.body;
+  const count = h("span", { class: "count fine-print" }, `${graphemes(editor.body).length}/${BODY_MAX}`);
+  bindLimited(title, TITLE_MAX, (value) => { editor.title = value; }, null);
+  bindLimited(body, BODY_MAX, (value) => { editor.body = value; }, count);
+  const form = h("form", {
+    id: "editor-form",
+    novalidate: true,
+    onsubmit: (event) => { event.preventDefault(); saveTextEditor(); },
+    onkeydown: (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        event.preventDefault();
+        saveTextEditor();
+      }
+    },
+  });
+  if (editor.preview) {
+    form.append(
+      h("article", { class: "panel" }, textBody({
+        id: "preview",
+        title: editor.title.trim(),
+        text: {
+          body: editor.body,
+          todos: editor.todos.filter((todo) => todo.label.trim()),
+        },
+      }, { interactive: false })),
+      h("button", { type: "button", class: "btn", onclick: () => { editor.preview = false; render(); } }, "返回编辑"),
+    );
+    return form;
+  }
+  const todoList = h("div", {}, editor.todos.map((todo) => {
+    const field = h("input", { type: "text", value: todo.label, "aria-label": "待办", "data-todo": todo.id });
+    bindLimited(field, TODO_MAX, (value) => { todo.label = value; }, null);
+    return h("div", { class: "todo-edit" },
+      field,
+      h("button", {
+        type: "button",
+        class: "btn btn-small",
+        onclick: () => {
+          editor.todos = editor.todos.filter((item) => item.id !== todo.id);
+          render();
+        },
+      }, "删除"));
+  }));
+  form.append(
+    h("label", { class: "field", htmlFor: "text-title" }, h("span", {}, "标题，可以空着"), title),
+    h("label", { class: "field" }, h("span", {}, "正文"), body, count),
+    h("div", { class: "field" },
+      h("span", {}, "待办"),
+      todoList,
+      h("button", {
+        type: "button",
+        class: "btn btn-small",
+        onclick: () => {
+          const id = crypto.randomUUID();
+          editor.todos.push({ id, label: "", done: false });
+          session.focusSelector = `[data-todo="${id}"]`;
+          render();
+        },
+      }, "加一条待办")),
+    h("button", { type: "button", class: "btn", onclick: () => { editor.preview = true; render(); } }, "看预览"),
+  );
+  return form;
+}
+
+function embedForm(editor) {
+  const title = h("input", { type: "text", id: "embed-title", value: editor.title, autocomplete: "off" });
+  const url = h("input", {
+    type: "text",
+    id: "embed-url",
+    value: editor.url,
+    inputmode: "url",
+    autocapitalize: "off",
+    spellcheck: "false",
+    placeholder: "example.com",
+    "aria-invalid": editor.error ? "true" : "false",
+  });
+  bindLimited(title, TITLE_MAX, (value) => { editor.title = value; }, null);
+  url.addEventListener("input", () => {
+    editor.url = url.value;
+    editor.error = "";
+    window.clearTimeout(embedPreviewTimer);
+    embedPreviewTimer = window.setTimeout(updateEmbedPreview, 400);
+  });
+  const preview = h("div", { "data-embed-preview": "true" });
+  const form = h("form", {
+    id: "editor-form",
+    novalidate: true,
+    onsubmit: (event) => { event.preventDefault(); saveEmbedEditor(); },
+  },
+  h("label", { class: "field", htmlFor: "embed-title" }, h("span", {}, "标题，可以空着"), title),
+  h("label", { class: "field", htmlFor: "embed-url" }, h("span", {}, "网址"), url),
+  h("fieldset", { class: "field" },
+    h("legend", {}, "高度"),
+    ...["fit", "half", "tall"].map((height) => {
+      const label = height === "fit" ? "贴合首屏" : height === "half" ? "一半" : "加长";
+      return h("label", { class: "choice" },
+        h("input", {
+          type: "radio",
+          name: "height",
+          value: height,
+          checked: editor.height === height,
+          onchange: () => { editor.height = height; },
+        }),
+        label);
+    })),
+  preview,
+  h("p", { class: "fine-print" }, "可以留下。有些网站不允许被嵌进来，嵌不进时，用新标签打开就好。"));
+  return form;
+}
+
+let embedPreviewTimer = 0;
+
+function updateEmbedPreview() {
+  const box = document.querySelector("[data-embed-preview]");
+  const editor = session.editor;
+  if (!box || editor?.kind !== "embed") return;
+  const normalized = normalizeUrl(editor.url);
+  if (!editor.url.trim()) {
+    box.replaceChildren(h("p", { class: "fine-print" }, "贴上网址后，这里会试着嵌一次。"));
+    return;
+  }
+  if (!normalized.ok) {
+    box.replaceChildren(h("p", { class: "fine-print" }, "请贴网页地址"));
+    return;
+  }
+  if (box.dataset.url === normalized.url && box.querySelector("iframe, .embed-fallback")) return;
+  box.dataset.url = normalized.url;
+  const frame = h("div", { class: "embed-frame", "data-height": "half" });
+  box.replaceChildren(frame);
+  mountFrame(frame, normalized.url, editor.title);
+}
+
+function periodHint(draft) {
+  const result = validatePeriods({
+    morning: { start: draft.morning },
+    noon: { start: draft.noon },
+    evening: { start: draft.evening },
+  });
+  if (!result.ok) return result.message;
+  const tab = tabForTime({
+    morning: { start: draft.morning },
+    noon: { start: draft.noon },
+    evening: { start: draft.evening },
+  }, new Date());
+  return `按这个分法，现在会打开「${tabMeta(tab).label}」。`;
+}
+
+function renderSettings() {
+  const draft = session.periodDraft;
+  const hint = h("p", { class: "fine-print", id: "period-hint" }, periodHint(draft));
+  const error = h("p", { class: "fine-print", id: "period-error" });
+  const inputs = {};
+  for (const tab of TABS) {
+    inputs[tab.id] = h("input", { type: "time", id: `start-${tab.id}`, value: draft[tab.id], required: "required" });
+    inputs[tab.id].addEventListener("input", () => {
+      draft[tab.id] = clockValue(inputs[tab.id].value);
+      hint.textContent = periodHint(draft);
+      error.textContent = "";
+    });
+  }
+  const openByTime = h("input", { type: "checkbox", checked: state.openByTime });
+  openByTime.addEventListener("change", () => {
+    const next = structuredClone(state);
+    next.openByTime = openByTime.checked;
+    if (!persist(next)) render();
+  });
+  return h("div", { class: "app" },
+    chrome({
+      title: h("h1", { class: "brand" }, "设置"),
+      actions: [h("button", { type: "button", class: "btn btn-primary btn-small", onclick: () => confirmLeave(goBrowse) }, "完成")],
+    }),
+    h("main", { class: "stage", id: "content" },
+      notice(),
+      h("section", { class: "panel" },
+        h("h2", { class: "panel-title" }, "打开时"),
+        h("label", { class: "switch" }, openByTime, "按时间打开"),
+        h("p", { class: "fine-print" }, "打开时进入当前时段。关掉后，停在上次看的那一页。")),
+      h("section", { class: "panel" },
+        h("h2", { class: "panel-title" }, "时段"),
+        h("form", {
+          id: "period-form",
+          onsubmit: (event) => {
+            event.preventDefault();
+            const periods = {
+              morning: { start: clockValue(draft.morning) },
+              noon: { start: clockValue(draft.noon) },
+              evening: { start: clockValue(draft.evening) },
+            };
+            const result = validatePeriods(periods);
+            if (!result.ok) {
+              hint.textContent = result.message;
+              error.textContent = "";
+              return;
+            }
+            const next = structuredClone(state);
+            next.periods = periods;
+            if (!persist(next)) {
+              error.textContent = session.notice;
+              return;
+            }
+            draft.morning = periods.morning.start;
+            draft.noon = periods.noon.start;
+            draft.evening = periods.evening.start;
+            session.periodBaseline = JSON.stringify(draft);
+            error.textContent = "";
+            hint.textContent = "时段已留下。下次打开会按新的分法进入。";
+          },
+        },
+        ...TABS.map((tab) => h("label", { class: "field", htmlFor: `start-${tab.id}` }, h("span", {}, `${tab.label}的开始`), inputs[tab.id])),
+        h("p", { class: "fine-print" }, "每一段从自己的开始时间，接到下一段。"),
+        hint,
+        error,
+        h("button", { type: "submit", class: "btn btn-primary" }, "保存时段"))),
+      h("section", { class: "panel" },
+        h("h2", { class: "panel-title" }, "备份"),
+        h("div", { class: "choice-row" },
+          h("button", { type: "button", class: "btn", onclick: exportBackup }, "导出备份"),
+          h("label", { class: "btn" }, "导入备份", h("input", {
+            type: "file",
+            accept: "application/json",
+            class: "sr-only",
+            onchange: (event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              importBackup(file);
+            },
+          })))),
+      h("section", { class: "panel" },
+        h("h2", { class: "panel-title" }, "关于"),
+        h("p", {}, "一天三次，只看你为自己留下的那一页。"),
+        h("p", { class: "fine-print" }, "有些网站不允许被嵌进来。嵌不进时，用新标签打开就好。内容只留在这台设备的浏览器里。")),
+      h("section", { class: "panel" },
+        h("h2", { class: "panel-title" }, "清除"),
+        h("button", {
+          type: "button",
+          class: "btn btn-danger",
+          onclick: () => openDialog({
+            message: session.unreadable
+              ? "这会清掉浏览器里留着的那份记录，包括现在认不出来的内容。"
+              : "会清掉三页内容、时段设置和勾选。清掉就找不回来了。",
+            confirmLabel: "清掉",
+            cancelLabel: "取消",
+            tone: "danger",
+            onConfirm: clearAll,
+          }),
+        }, "清除本机数据"))));
+}
+
+function clockValue(value) {
+  const match = /^(\d{2}):(\d{2})/.exec(value || "");
+  return match ? `${match[1]}:${match[2]}` : value || "";
+}
+
+function exportBackup() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = h("a", { href: url, download: "每日三省-备份.json" });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function importBackup(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const parsed = parseStored(String(reader.result || ""));
+    if (!parsed.ok) {
+      session.notice = "这份备份认不出来，原来的内容还在。";
+      render();
+      return;
+    }
+    openDialog({
+      message: "用这份备份替换现在的内容？",
+      confirmLabel: "替换",
+      cancelLabel: "取消",
+      tone: "danger",
+      onConfirm: () => {
+        if (!persist(parsed.state)) {
+          render();
+          return;
+        }
+        session.unreadable = false;
+        session.tab = state.openByTime ? tabForTime(state.periods, new Date()) : state.lastTab;
+        session.view = state.seenCover ? "browse" : "cover";
+        session.editor = null;
+        render();
+      },
+    });
+  };
+  reader.readAsText(file);
+}
+
+function clearAll() {
+  try {
+    store.clear();
+    const fresh = defaultState();
+    store.save(fresh, { force: true });
+    state = fresh;
+    session.unreadable = false;
+    session.notice = "";
+    session.editor = null;
+    session.periodDraft = null;
+    session.tab = tabForTime(fresh.periods, new Date());
+    session.view = "cover";
+    try { sessionStorage.removeItem("daily-reflect-hint-hidden"); } catch { /* 忽略 */ }
+  } catch (error) {
+    session.notice = messageFor(error);
+  }
+  render();
+}
+
+function renderDialog() {
+  const dialog = session.dialog;
+  if (!dialog) return null;
+  return h("div", { class: "dialog-back" },
+    h("div", { role: "dialog", class: "dialog", "aria-modal": "true", "aria-labelledby": "dialog-text" },
+      h("p", { id: "dialog-text" }, dialog.message),
+      h("div", { class: "dialog-actions" },
+        h("button", {
+          type: "button",
+          class: dialog.tone === "danger" ? "btn btn-danger" : "btn btn-primary",
+          onclick: () => {
+            const action = dialog.onConfirm;
+            session.dialog = null;
+            action();
+          },
+        }, dialog.confirmLabel),
+        h("button", { type: "button", class: "btn", "data-dialog-cancel": "true", onclick: closeDialog }, dialog.cancelLabel))));
+}
+
+function focusSelectedTab() {
+  const nodes = [...document.querySelectorAll(`[data-tab="${session.focusTabId}"]`)];
+  const visible = nodes.find((node) => node.getClientRects().length > 0);
+  visible?.focus();
+  session.focusTabId = "";
+}
+
+function render() {
+  clearEmbedTimers();
+  document.body.dataset.period = session.tab;
+  const single = session.view === "browse" && isSingleFit() && window.innerWidth < 1024;
+  document.body.classList.toggle("single-fit", single);
+  document.body.classList.toggle("has-tabs", session.view === "browse" || session.view === "organize");
+  document.body.classList.toggle("has-canvas", (session.view === "browse" || session.view === "organize") && browseWide() && window.innerWidth >= 1024);
+  document.body.classList.toggle("is-layout", session.view === "organize" && browseWide() && window.innerWidth >= 1024);
+  liveLayout.frames = {};
+  const view = session.view === "cover"
+    ? renderCover()
+    : session.view === "organize"
+      ? renderOrganize()
+      : session.view === "edit"
+        ? renderEditor()
+        : session.view === "settings"
+          ? renderSettings()
+          : renderBrowse();
+  const showDecor = session.view === "cover" || session.view === "browse";
+  const shell = h("div", {}, view, ...(showDecor ? decoration() : []));
+  if (session.dialog) shell.inert = true;
+  const root = document.getElementById("app");
+  const dialog = renderDialog();
+  root.replaceChildren(...(dialog ? [shell, dialog] : [shell]));
+  syncLayoutSheet();
+  if (session.view === "edit" && session.editor?.kind === "embed") updateEmbedPreview();
+  const viewKey = `${session.view}:${session.tab}:${session.editor?.kind || ""}:${session.editor?.id || ""}:${session.editor?.preview ? 1 : 0}`;
+  if (viewKey !== session.lastViewKey) {
+    session.lastViewKey = viewKey;
+    window.scrollTo(0, 0);
+  }
+  if (session.dialog) document.querySelector("[data-dialog-cancel]")?.focus();
+  else if (session.focusTabId) focusSelectedTab();
+  else if (session.focusSelector) {
+    document.querySelector(session.focusSelector)?.focus();
+    session.focusSelector = "";
+  }
+}
+
+function trapTab(event) {
+  if (event.key !== "Tab") return;
+  const dialog = document.querySelector("[role=dialog]");
+  if (!dialog) return;
+  const items = [...dialog.querySelectorAll("button, a, input")].filter((item) => !item.disabled);
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function boot() {
+  const loaded = store.load();
+  state = loaded.state;
+  session.unreadable = loaded.unreadable;
+  session.tab = state.openByTime ? tabForTime(state.periods, new Date()) : state.lastTab;
+  if (loaded.unreadable) {
+    session.notice = "这份本机记录认不出来，原来的内容还留着。可以在设置里清除后重新开始。";
+    session.view = "browse";
+  } else if (loaded.storageBlocked) {
+    session.notice = "浏览器禁止了本站存储，写下的内容留不住。";
+    session.view = "browse";
+  } else {
+    session.view = state.seenCover ? "browse" : "cover";
+  }
+  document.addEventListener("keydown", (event) => {
+    if (session.dialog) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDialog();
+      } else trapTab(event);
+      return;
+    }
+    const inTabs = event.target?.closest?.("[role=tablist]");
+    if (inTabs && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+      event.preventDefault();
+      const ids = TABS.map((tab) => tab.id);
+      const index = ids.indexOf(session.tab);
+      const next = event.key === "ArrowRight" ? (index + 1) % ids.length : (index + ids.length - 1) % ids.length;
+      switchTab(ids[next]);
+    }
+  });
+  window.addEventListener("beforeunload", (event) => {
+    if (!isDirty()) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
+  const refreshEmbeds = () => {
+    if (session.view === "browse" || (session.view === "edit" && session.editor?.kind === "embed")) render();
+  };
+  window.addEventListener("online", refreshEmbeds);
+  window.addEventListener("offline", refreshEmbeds);
+  render();
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
+
+boot();

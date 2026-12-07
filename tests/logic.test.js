@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  bodyLines,
+  clampText,
+  defaultState,
+  frameBox,
+  groupBlocks,
+  minutesOf,
+  moveItem,
+  normalizeUrl,
+  parseStored,
+  resizeFrame,
+  rotationFrom,
+  tabForTime,
+  validatePeriods,
+} from "../js/logic.js";
+import { createStore } from "../js/store.js";
+
+function at(hhmm) {
+  const [hours, minutes] = hhmm.split(":").map(Number);
+  return new Date(2026, 10, 5, hours, minutes, 30);
+}
+
+test("default periods land on the specified boundaries", () => {
+  const periods = defaultState().periods;
+  assert.equal(tabForTime(periods, at("04:59")), "evening");
+  assert.equal(tabForTime(periods, at("05:00")), "morning");
+  assert.equal(tabForTime(periods, at("10:59")), "morning");
+  assert.equal(tabForTime(periods, at("11:00")), "noon");
+  assert.equal(tabForTime(periods, at("16:59")), "noon");
+  assert.equal(tabForTime(periods, at("17:00")), "evening");
+  assert.equal(minutesOf("17:00:00"), 17 * 60);
+});
+
+test("custom periods stay in morning, noon, evening order around midnight", () => {
+  const periods = {
+    morning: { start: "22:00" },
+    noon: { start: "01:00" },
+    evening: { start: "10:00" },
+  };
+  assert.equal(validatePeriods(periods).ok, true);
+  assert.equal(tabForTime(periods, at("21:30")), "evening");
+  assert.equal(tabForTime(periods, at("22:00")), "morning");
+  assert.equal(tabForTime(periods, at("00:30")), "morning");
+  assert.equal(tabForTime(periods, at("01:00")), "noon");
+  assert.equal(tabForTime(periods, at("09:59")), "noon");
+  assert.equal(tabForTime(periods, at("10:00")), "evening");
+});
+
+test("overlapping period starts are rejected", () => {
+  const same = validatePeriods({
+    morning: { start: "08:00" },
+    noon: { start: "08:00" },
+    evening: { start: "18:00" },
+  });
+  assert.equal(same.ok, false);
+  assert.match(same.message, /早/);
+  const backwards = validatePeriods({
+    morning: { start: "10:00" },
+    noon: { start: "08:00" },
+    evening: { start: "18:00" },
+  });
+  assert.equal(backwards.ok, false);
+  assert.match(backwards.message, /中/);
+});
+
+test("urls keep their path and only accept http(s)", () => {
+  assert.deepEqual(normalizeUrl(" example.com/a?b=1#c "), {
+    ok: true,
+    url: "https://example.com/a?b=1#c",
+  });
+  assert.deepEqual(normalizeUrl("https://example.com/a?b=1#c"), {
+    ok: true,
+    url: "https://example.com/a?b=1#c",
+  });
+  assert.equal(normalizeUrl("http://localhost:3000/x").ok, true);
+  assert.equal(normalizeUrl("javascript:alert(1)").ok, false);
+  assert.equal(normalizeUrl("not a url").ok, false);
+  assert.equal(normalizeUrl("").message, "请贴网页地址");
+});
+
+test("long text clamps on grapheme boundaries", () => {
+  assert.equal(clampText("你好世界", 2), "你好");
+  assert.equal(clampText("a😀b", 2), "a😀");
+  assert.equal(clampText("👨‍👩‍👧‍👦", 1), "👨‍👩‍👧‍👦");
+});
+
+test("consecutive blank lines collapse", () => {
+  assert.deepEqual(bodyLines("早\n\n\n\n看这一页\n"), ["早", "", "看这一页"]);
+  assert.deepEqual(bodyLines("第一行\n第二行"), ["第一行", "第二行"]);
+});
+
+test("reorder keeps the moved block identity", () => {
+  const list = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  assert.deepEqual(moveItem(list, "a", "c").map((item) => item.id), ["b", "c", "a"]);
+  assert.deepEqual(moveItem(list, "c", "a").map((item) => item.id), ["c", "a", "b"]);
+});
+
+test("web pages sit side by side until one is placed on the next row", () => {
+  const side = groupBlocks([
+    { id: "a", type: "embed", embed: {} },
+    { id: "b", type: "embed", embed: {} },
+    { id: "c", type: "embed", embed: { flow: "below" } },
+    { id: "d", type: "text" },
+    { id: "e", type: "embed", embed: {} },
+  ]);
+  assert.deepEqual(side.map((group) => group.blocks.map((block) => block.id)), [["a", "b"], ["c"], ["d"], ["e"]]);
+});
+
+test("a webpage frame keeps its place, size, and angle", () => {
+  const state = defaultState();
+  state.seenCover = true;
+  state.tabs.morning.blocks.push({
+    id: "e2",
+    type: "embed",
+    title: "每日诗词",
+    hidden: false,
+    embed: { url: "https://example.com/poem", height: "half", x: 320, y: 240, w: 500, h: 420, rotate: 12, z: 3 },
+  });
+  const parsed = parseStored(JSON.stringify(state));
+  assert.deepEqual(frameBox(parsed.state.tabs.morning.blocks[0].embed), {
+    x: 320,
+    y: 240,
+    w: 500,
+    h: 420,
+    rotate: 12,
+    z: 3,
+  });
+  const grown = resizeFrame({ x: 100, y: 100, w: 200, h: 200, rotate: 0, z: 1 }, "e", 40, 0);
+  assert.equal(grown.w, 240);
+  assert.equal(grown.x, 120);
+  assert.equal(grown.y, 100);
+  const turned = resizeFrame({ x: 100, y: 100, w: 200, h: 200, rotate: 90, z: 1 }, "e", 0, 40);
+  assert.equal(turned.w, 240);
+  assert.equal(turned.y, 120);
+  assert.equal(rotationFrom(100, 100, 100, 40), 0);
+  assert.equal(rotationFrom(100, 100, 160, 100), 90);
+  assert.equal(rotationFrom(100, 100, 102, 50), 0);
+});
+
+test("embed width and row height survive a reload", () => {
+  const state = defaultState();
+  state.seenCover = true;
+  state.tabs.morning.blocks.push({
+    id: "e1",
+    type: "embed",
+    title: "每日英语",
+    hidden: false,
+    embed: { url: "https://example.com", height: "half", share: 1.8, flow: "below", panelHeight: 720 },
+  });
+  const kept = parseStored(JSON.stringify(state));
+  assert.equal(kept.ok, true);
+  assert.deepEqual(kept.state.tabs.morning.blocks[0].embed, {
+    url: "https://example.com",
+    height: "half",
+    share: 1.8,
+    flow: "below",
+    panelHeight: 720,
+  });
+  state.tabs.morning.blocks[0].embed.share = 99;
+  state.tabs.morning.blocks[0].embed.panelHeight = 20;
+  const clamped = parseStored(JSON.stringify(state));
+  assert.equal(clamped.state.tabs.morning.blocks[0].embed.share, 8);
+  assert.equal(clamped.state.tabs.morning.blocks[0].embed.panelHeight, undefined);
+});
+
+test("stored state round-trips and unknown versions stay untouched", () => {
+  const state = defaultState();
+  state.seenCover = true;
+  state.tabs.morning.blocks.push({
+    id: "t1",
+    type: "text",
+    title: "今日",
+    hidden: false,
+    text: { body: "先写下来", todos: [{ id: "d1", label: "喝水", done: true }] },
+  });
+  const parsed = parseStored(JSON.stringify(state));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.state.tabs.morning.blocks[0].text.todos[0].done, true);
+  assert.equal(parseStored('{"version":2}').ok, false);
+
+  const memory = new Map();
+  const storage = {
+    getItem: (key) => (memory.has(key) ? memory.get(key) : null),
+    setItem: (key, value) => memory.set(key, String(value)),
+    removeItem: (key) => memory.delete(key),
+  };
+  storage.setItem("daily-reflect-state", '{"version":2,"secret":true}');
+  const store = createStore(storage);
+  const loaded = store.load();
+  assert.equal(loaded.unreadable, true);
+  assert.throws(() => store.save(defaultState()), /protected/);
+  assert.match(storage.getItem("daily-reflect-state"), /secret/);
+  store.clear();
+  store.save(defaultState(), { force: true });
+  assert.equal(JSON.parse(storage.getItem("daily-reflect-state")).version, 1);
+});
