@@ -648,14 +648,13 @@ textarea { min-height: 180px; resize: vertical; line-height: 1.7; }
 .decor {
   display: none;
   position: fixed;
-  top: 42%;
   width: 48px;
   height: 48px;
   pointer-events: none;
 }
 
-.decor-left { left: 28px; }
-.decor-right { right: 28px; }
+.decor-left { left: 28px; bottom: 24px; }
+.decor-right { right: 28px; top: 24px; }
 
 .decor svg { width: 48px; height: 48px; }
 
