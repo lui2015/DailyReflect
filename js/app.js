@@ -863,17 +863,33 @@ function sectionButton(section, label) {
   }, label);
 }
 
+function allToolsButton(label) {
+  const selected = session.section === "tools" && session.categoryFilter === ALL_TOOLS_TAB;
+  return h("button", {
+    type: "button",
+    class: "section-btn section-sub-btn",
+    "aria-current": selected ? "page" : "false",
+    "data-view": "all-tools",
+    onclick: () => switchSection("tools", ALL_TOOLS_TAB),
+  }, label);
+}
+
 function sectionNav(className = "sections sections-side") {
+  const side = className.includes("sections-side");
   return h("nav", { class: className, "aria-label": "主导航" },
-    sectionButton("tools", "我的工具"),
+    h("div", { class: "section-group" },
+      sectionButton("tools", "我的工具"),
+      allToolsButton(side ? "↳ 所有工具" : "所有工具")),
     sectionButton("reflect", "每日三省"));
 }
 
-function switchSection(section) {
+function switchSection(section, filter = "all") {
   if (section !== "reflect" && section !== "tools") return;
-  if (section === session.section) return;
+  const nextFilter = section === "tools" ? filter : "all";
+  if (section === session.section && nextFilter === session.categoryFilter && session.view === "browse") return;
   confirmLeave(() => {
     session.section = section;
+    session.categoryFilter = nextFilter;
     session.view = "browse";
     session.editor = null;
     session.periodDraft = null;
@@ -1072,13 +1088,7 @@ function categoryTabs(tools, filterCategories) {
       class: "category-tab",
       "aria-selected": session.categoryFilter === category.id ? "true" : "false",
       onclick: () => setCategoryFilter(category.id),
-    }, `${category.name}（${categoryTotal(category.id)}）`)),
-    h("button", {
-      type: "button",
-      class: "category-tab",
-      "aria-selected": session.categoryFilter === ALL_TOOLS_TAB ? "true" : "false",
-      onclick: () => setCategoryFilter(ALL_TOOLS_TAB),
-    }, "所有工具"));
+    }, `${category.name}（${categoryTotal(category.id)}）`)));
 }
 
 function renderAllToolsTab() {

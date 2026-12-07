@@ -177,6 +177,14 @@ body.single-fit .stage {
 
 .sections-side { flex-direction: column; }
 
+.section-group {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.sections-side .section-group { flex-direction: column; }
+
 .sections-top { display: none; }
 
 .section-btn {
@@ -195,6 +203,17 @@ body.single-fit .stage {
 .section-btn[aria-current="page"] {
   background: var(--ink);
   color: var(--paper);
+}
+
+.section-sub-btn {
+  min-height: 40px;
+  padding: 5px 12px;
+  font-size: 15px;
+}
+
+.section-sub-btn[aria-current="page"] {
+  background: var(--accent);
+  color: var(--ink);
 }
 
 .kicker {
@@ -670,6 +689,7 @@ textarea { min-height: 180px; resize: vertical; line-height: 1.7; }
   .tabs-side { flex-direction: column; gap: 8px; }
   .tabs-side .tab { width: 100%; }
   .sections-side .section-btn { width: 100%; }
+  .sections-side .section-sub-btn { width: calc(100% - 14px); min-height: 36px; margin-left: 14px; font-size: 14px; }
   .side-tabs { margin-left: 12px; padding-left: 10px; border-left: 1px solid var(--line); }
   .tabs-side .tab:nth-child(1) { transform: rotate(-1.5deg); }
   .tabs-side .tab:nth-child(2) { transform: rotate(0.6deg); }
@@ -1480,5 +1500,7 @@ body[data-theme="cyber"] .decor svg circle { stroke: var(--ink); }
 }
 
 @media (max-width: 640px) {
+  .sections-top { gap: 6px; }
+  .sections-top .section-btn { min-height: 42px; padding: 5px 8px; font-size: 15px; white-space: nowrap; }
   .all-tools-frame { height: 70dvh; min-height: 420px; }
 }
