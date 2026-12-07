@@ -1060,8 +1060,8 @@ function setCategoryFilter(id) {
 
 function renderTools() {
   const tools = toolList();
-  const categories = categoryList();
-  if (session.categoryFilter !== "all" && !categories.some((category) => category.id === session.categoryFilter)) {
+  const filterCategories = topCategories();
+  if (session.categoryFilter !== "all" && !filterCategories.some((category) => category.id === session.categoryFilter)) {
     session.categoryFilter = "all";
   }
   const shown = visibleCategories();
@@ -1090,12 +1090,12 @@ function renderTools() {
           "aria-selected": session.categoryFilter === "all" ? "true" : "false",
           onclick: () => setCategoryFilter("all"),
         }, `全部（${tools.length}）`),
-        categories.map((category) => h("button", {
+        filterCategories.map((category) => h("button", {
           type: "button",
           class: "category-tab",
           "aria-selected": session.categoryFilter === category.id ? "true" : "false",
           onclick: () => setCategoryFilter(category.id),
-        }, `${category.parentId ? "↳ " : ""}${category.name}（${categoryTotal(category.id)}）`))),
+        }, `${category.name}（${categoryTotal(category.id)}）`))),
       groups),
     bottomTabs());
 }
@@ -1477,7 +1477,7 @@ function categoryForm(editor) {
       } else {
         const id = crypto.randomUUID();
         categories.push({ id, name: label, parentId });
-        session.categoryFilter = id;
+        session.categoryFilter = parentId || id;
       }
       next.categories = categories;
       if (!persist(next)) { error.textContent = session.notice || "保存失败。"; return; }
