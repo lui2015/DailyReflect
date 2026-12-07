@@ -23,6 +23,7 @@ const TITLE_MAX = 40;
 const BODY_MAX = 5000;
 const TODO_MAX = 200;
 const EMBED_WAIT = 12000;
+const ALL_TOOLS_TAB = "all-tools";
 
 const session = {
   view: "cover",
@@ -1058,7 +1059,62 @@ function setCategoryFilter(id) {
   render();
 }
 
+function categoryTabs(tools, filterCategories) {
+  return h("nav", { class: "category-tabs", "aria-label": "工具分类" },
+    h("button", {
+      type: "button",
+      class: "category-tab",
+      "aria-selected": session.categoryFilter === "all" ? "true" : "false",
+      onclick: () => setCategoryFilter("all"),
+    }, `全部（${tools.length}）`),
+    filterCategories.map((category) => h("button", {
+      type: "button",
+      class: "category-tab",
+      "aria-selected": session.categoryFilter === category.id ? "true" : "false",
+      onclick: () => setCategoryFilter(category.id),
+    }, `${category.name}（${categoryTotal(category.id)}）`)),
+    h("button", {
+      type: "button",
+      class: "category-tab",
+      "aria-selected": session.categoryFilter === ALL_TOOLS_TAB ? "true" : "false",
+      onclick: () => setCategoryFilter(ALL_TOOLS_TAB),
+    }, "所有工具"));
+}
+
+function renderAllToolsTab() {
+  const tools = toolList();
+  const filterCategories = topCategories();
+  const url = "https://www.luliming.xyz/tools/";
+  return h("div", { class: "app" },
+    sidebar({ actions: browseActions(), tabs: false }),
+    chrome({ actions: browseActions() }),
+    h("main", { class: "stage", id: "content", tabindex: "-1" },
+      notice(),
+      categoryTabs(tools, filterCategories),
+      h("section", { class: "panel all-tools-panel" },
+        h("div", { class: "all-tools-head" },
+          h("div", {},
+            h("h1", { class: "kicker" }, "所有工具"),
+            h("p", { class: "fine-print" }, "完整工具站嵌在这里，方便随手翻开。")),
+          h("a", {
+            class: "btn btn-small",
+            href: url,
+            target: "_blank",
+            rel: "noopener noreferrer",
+          }, "新标签打开")),
+        h("div", { class: "all-tools-frame" },
+          h("iframe", {
+            src: url,
+            title: "所有工具",
+            loading: "lazy",
+            allow: "fullscreen",
+            referrerpolicy: "no-referrer",
+          })))),
+    bottomTabs());
+}
+
 function renderTools() {
+  if (session.categoryFilter === ALL_TOOLS_TAB) return renderAllToolsTab();
   const tools = toolList();
   const filterCategories = topCategories();
   if (session.categoryFilter !== "all" && !filterCategories.some((category) => category.id === session.categoryFilter)) {
@@ -1087,19 +1143,7 @@ function renderTools() {
     chrome({ actions: browseActions() }),
     h("main", { class: "stage", id: "content", tabindex: "-1" },
       notice(),
-      h("nav", { class: "category-tabs", "aria-label": "工具分类" },
-        h("button", {
-          type: "button",
-          class: "category-tab",
-          "aria-selected": session.categoryFilter === "all" ? "true" : "false",
-          onclick: () => setCategoryFilter("all"),
-        }, `全部（${tools.length}）`),
-        filterCategories.map((category) => h("button", {
-          type: "button",
-          class: "category-tab",
-          "aria-selected": session.categoryFilter === category.id ? "true" : "false",
-          onclick: () => setCategoryFilter(category.id),
-        }, `${category.name}（${categoryTotal(category.id)}）`))),
+      categoryTabs(tools, filterCategories),
       groups),
     bottomTabs());
 }

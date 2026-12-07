@@ -1446,3 +1446,39 @@ body[data-theme="cyber"] .login-error { color: var(--danger-ink); }
 body[data-theme="cyber"] ::placeholder { color: var(--muted); }
 body[data-theme="cyber"] .decor svg path,
 body[data-theme="cyber"] .decor svg circle { stroke: var(--ink); }
+
+/* ===== 所有工具嵌入页 ===== */
+.all-tools-panel { padding: 12px; }
+
+.all-tools-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 4px 12px;
+}
+
+.all-tools-head .kicker { margin: 0; }
+.all-tools-head .fine-print { margin: 4px 0 0; }
+
+.all-tools-frame {
+  height: min(72dvh, 820px);
+  min-height: 520px;
+  overflow: hidden;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.all-tools-frame iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--panel);
+}
+
+@media (max-width: 640px) {
+  .all-tools-frame { height: 70dvh; min-height: 420px; }
+}
