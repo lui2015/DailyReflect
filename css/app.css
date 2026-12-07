@@ -1102,6 +1102,29 @@ body.is-resizing-y, body.is-resizing-y * { cursor: row-resize; }
 .dialog-form .form-error { min-height: 0; color: var(--danger-ink); font-weight: 600; }
 .dialog-form .form-error:empty { display: none; }
 
+.tool-form .drop-hint {
+  margin: 2px 0 8px;
+  padding: 10px 12px;
+  border: 1.5px dashed var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.tool-form.is-dragover {
+  outline: 3px dashed var(--accent);
+  outline-offset: 6px;
+  border-radius: 12px;
+}
+
+.tool-form.is-dragover .drop-hint {
+  border-color: var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 700;
+}
+
 select, input[type="file"] {
   width: 100%;
   padding: 10px 12px;

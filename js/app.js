@@ -1298,11 +1298,13 @@ function toolForm(editor) {
   }, categoryOptions());
   categorySelect.value = editor.categoryId;
   const error = h("p", { class: "form-error", role: "alert" }, "");
+  const picked = h("p", { class: "field-hint" },
+    editor.fileId ? "已上传过一个 HTML，可重新选择或拖入文件替换。" : "可选择文件，也可以直接把 HTML 文件拖到弹窗里。");
   const linkFields = h("div", { class: "tool-fields" },
     h("label", { class: "field", htmlFor: "tool-url" }, h("span", {}, "网页地址"), url));
   const htmlFields = h("div", { class: "tool-fields" },
     h("label", { class: "field", htmlFor: "tool-file" }, h("span", {}, "选择 HTML 文件（不超过 2MB）"), file),
-    editor.fileId ? h("p", { class: "field-hint" }, "已上传过一个 HTML，重新选择文件即可替换。") : null);
+    picked);
   const typeSelect = h("select", { id: "tool-type", onchange: (event) => {
     editor.type = event.target.value;
     linkFields.hidden = editor.type !== "link";
@@ -1313,18 +1315,32 @@ function toolForm(editor) {
   typeSelect.value = editor.type;
   linkFields.hidden = editor.type !== "link";
   htmlFields.hidden = editor.type !== "html";
-  file.addEventListener("change", async () => {
-    const chosen = file.files?.[0];
+  const setType = (type) => {
+    editor.type = type;
+    typeSelect.value = type;
+    linkFields.hidden = type !== "link";
+    htmlFields.hidden = type !== "html";
+  };
+  const loadHtmlFile = async (chosen, syncInput = false) => {
     if (!chosen) return;
     error.textContent = "";
     if (!/\.html?$/i.test(chosen.name)) {
-      error.textContent = "请选择 HTML 文件。";
+      error.textContent = "请选择或拖入 HTML 文件。";
       return;
     }
     if (chosen.size > 2 * 1024 * 1024) {
       error.textContent = "文件不能超过 2MB。";
       return;
     }
+    setType("html");
+    if (syncInput) {
+      try {
+        const transfer = new DataTransfer();
+        transfer.items.add(chosen);
+        file.files = transfer.files;
+      } catch { /* 忽略 */ }
+    }
+    picked.textContent = `正在读取：${chosen.name}`;
     try {
       editor.fileName = chosen.name;
       editor.fileData = await new Promise((resolve, reject) => {
@@ -1333,11 +1349,15 @@ function toolForm(editor) {
         reader.onerror = () => reject(new Error("读取文件失败"));
         reader.readAsDataURL(chosen);
       });
+      picked.textContent = `已选择：${chosen.name}`;
     } catch (err) {
       error.textContent = err.message;
+      picked.textContent = editor.fileId ? "已上传过一个 HTML，可重新选择或拖入文件替换。" : "可重新选择或拖入文件。";
     }
-  });
-  return h("form", {
+  };
+  file.addEventListener("change", () => loadHtmlFile(file.files?.[0]));
+  const dropHint = h("p", { class: "drop-hint" }, "也可以把 HTML 文件直接拖到这里上传（不超过 2MB）");
+  const form = h("form", {
     id: "tool-form", class: "tool-form",
     onsubmit: async (event) => {
       event.preventDefault();
@@ -1367,7 +1387,7 @@ function toolForm(editor) {
             fileId = (await api.uploadHtml(editor.fileData, editor.fileName)).id;
           } catch (err) { fail(err.message); return; }
         }
-        if (!fileId) { fail("请选择 HTML 文件。"); return; }
+        if (!fileId) { fail("请选择或拖入 HTML 文件。"); return; }
         nextTool = { id: editor.id || crypto.randomUUID(), name: label, type: "html", fileId, categoryId: editor.categoryId };
       }
       const next = structuredClone(state);
@@ -1390,7 +1410,33 @@ function toolForm(editor) {
     h("label", { class: "field", htmlFor: "tool-type" }, h("span", {}, "类型"), typeSelect),
     linkFields,
     htmlFields,
+    dropHint,
     error);
+  const hasFiles = (event) => Array.from(event.dataTransfer?.types || []).includes("Files");
+  form.addEventListener("dragenter", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    form.classList.add("is-dragover");
+  });
+  form.addEventListener("dragover", (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    form.classList.add("is-dragover");
+  });
+  form.addEventListener("dragleave", (event) => {
+    if (event.relatedTarget && form.contains(event.relatedTarget)) return;
+    form.classList.remove("is-dragover");
+  });
+  form.addEventListener("drop", async (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    form.classList.remove("is-dragover");
+    const files = Array.from(event.dataTransfer?.files || []);
+    const htmlFile = files.find((item) => /\.html?$/i.test(item.name)) || files[0];
+    await loadHtmlFile(htmlFile, true);
+  });
+  return form;
 }
 
 function openCategoryEditor(category, parentId = "") {
