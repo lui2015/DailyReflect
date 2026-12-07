@@ -1127,7 +1127,8 @@ function renderToolsManage() {
   const categoryRow = (category, child = false) => h("li", { class: child ? "block-row tool-manage-row is-child" : "block-row tool-manage-row" },
     h("span", {}, `${child ? "↳ " : ""}${category.name}（${child ? toolsInCategory(category.id).length : categoryTotal(category.id)}）`),
     h("div", { class: "row-actions" },
-      h("button", { type: "button", class: "btn btn-small", onclick: () => openCategoryEditor(category) }, "改名"),
+      h("button", { type: "button", class: "btn btn-small", onclick: () => openCategoryEditor(category) }, "编辑"),
+      child ? null : h("button", { type: "button", class: "btn btn-small", onclick: () => openCategoryEditor(null, category.id) }, "添加二级"),
       h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteCategory(category) }, "删除")));
   const categoryRows = [];
   topCategories().forEach((category) => {
@@ -1370,12 +1371,12 @@ function renderToolEditor() {
     bottomTabs());
 }
 
-function openCategoryEditor(category) {
+function openCategoryEditor(category, parentId = "") {
   session.editor = {
     kind: "category",
     id: category?.id || null,
     name: category?.name || "",
-    parentId: category?.parentId || "",
+    parentId: category?.parentId || parentId,
   };
   session.view = "category-editor";
   render();
@@ -1430,6 +1431,9 @@ function confirmDeleteCategory(category) {
 
 function renderCategoryEditor() {
   const editor = session.editor;
+  const heading = editor.id
+    ? (editor.parentId ? "编辑二级分类" : "编辑一级分类")
+    : (editor.parentId ? "新增二级分类" : "新增一级分类");
   const name = h("input", { type: "text", id: "category-name", value: editor.name, maxlength: "20", placeholder: "分类名称" });
   const excluded = new Set([editor.id, ...(editor.id ? categoryDescendantIds(editor.id) : [])].filter(Boolean));
   const parent = h("select", { id: "category-parent" },
@@ -1478,8 +1482,8 @@ function renderCategoryEditor() {
     h("label", { class: "field", htmlFor: "category-parent" }, h("span", {}, "层级"), parent),
     error);
   return h("div", { class: "app" },
-    sidebar({ title: editor.id ? "修改分类" : "新增分类", actions: categoryEditorActions() }),
-    chrome({ title: h("h1", { class: "brand" }, editor.id ? "修改分类" : "新增分类"), actions: categoryEditorActions() }),
+    sidebar({ title: heading, actions: categoryEditorActions() }),
+    chrome({ title: h("h1", { class: "brand" }, heading), actions: categoryEditorActions() }),
     h("main", { class: "stage", id: "content" }, notice(), form),
     bottomTabs());
 }
