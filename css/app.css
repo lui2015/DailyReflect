@@ -1196,6 +1196,8 @@ body.is-resizing-y, body.is-resizing-y * { cursor: row-resize; }
 
 .tool-empty-panel .empty-copy { margin: 0; }
 
+.stage-tools { width: min(1240px, 100%); }
+
 @media (max-width: 640px) {
   .category-tabs { gap: 6px; padding: 5px; }
   .category-tab { min-height: 34px; padding: 4px 10px; font-size: 13px; }

@@ -1129,7 +1129,7 @@ function renderTools() {
   return h("div", { class: "app" },
     sidebar({ actions: browseActions(), tabs: false }),
     chrome({ actions: browseActions() }),
-    h("main", { class: "stage", id: "content", tabindex: "-1" },
+    h("main", { class: "stage stage-tools", id: "content", tabindex: "-1" },
       notice(),
       categoryTabs(tools, filterCategories),
       h("div", { class: "tool-library" }, sections)),
