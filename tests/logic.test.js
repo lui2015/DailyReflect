@@ -23,6 +23,7 @@ function at(hhmm) {
 }
 
 test("default periods land on the specified boundaries", () => {
+  assert.equal(defaultState().theme, "cyber");
   const periods = defaultState().periods;
   assert.equal(tabForTime(periods, at("04:59")), "evening");
   assert.equal(tabForTime(periods, at("05:00")), "morning");
@@ -31,6 +32,15 @@ test("default periods land on the specified boundaries", () => {
   assert.equal(tabForTime(periods, at("16:59")), "noon");
   assert.equal(tabForTime(periods, at("17:00")), "evening");
   assert.equal(minutesOf("17:00:00"), 17 * 60);
+});
+
+test("stored state defaults to cyber while keeping an explicit light choice", () => {
+  const base = defaultState();
+  const missing = parseStored(JSON.stringify({ ...base, theme: undefined }));
+  assert.equal(missing.ok, true);
+  assert.equal(missing.state.theme, "cyber");
+  const light = parseStored(JSON.stringify({ ...base, theme: "light" }));
+  assert.equal(light.state.theme, "light");
 });
 
 test("custom periods stay in morning, noon, evening order around midnight", () => {

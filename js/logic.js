@@ -12,7 +12,7 @@ export function defaultState() {
   return {
     version: 1,
     openByTime: true,
-    theme: "light",
+    theme: "cyber",
     lastSection: "reflect",
     lastTab: "morning",
     seenCover: false,
@@ -338,7 +338,7 @@ export function parseStored(text) {
   }
   const state = defaultState();
   state.openByTime = data.openByTime !== false;
-  state.theme = data.theme === "cyber" ? "cyber" : "light";
+  state.theme = data.theme === "light" ? "light" : "cyber";
   state.lastSection = data.lastSection === "tools" ? "tools" : "reflect";
   state.lastTab = TAB_IDS.includes(data.lastTab) ? data.lastTab : "morning";
   const blocks = [];
