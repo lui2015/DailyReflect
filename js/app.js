@@ -1045,10 +1045,10 @@ function categoryOptions() {
 }
 
 function visibleCategories() {
-  const categories = categoryList();
-  if (session.categoryFilter === "all") return categories;
-  const selected = categories.find((category) => category.id === session.categoryFilter);
-  if (!selected) return categories;
+  const ordered = topCategories().flatMap((category) => [category, ...childCategories(category.id)]);
+  if (session.categoryFilter === "all") return ordered;
+  const selected = ordered.find((category) => category.id === session.categoryFilter);
+  if (!selected) return ordered;
   if (selected.parentId) return [selected];
   return [selected, ...childCategories(selected.id)];
 }
@@ -1068,12 +1068,16 @@ function renderTools() {
   const groups = tools.length
     ? shown.map((category) => {
         const items = toolsInCategory(category.id);
+        const childCount = category.parentId ? 0 : childCategories(category.id).length;
+        const count = category.parentId ? items.length : categoryTotal(category.id);
         return h("section", { class: category.parentId ? "tool-group tool-subgroup" : "tool-group" },
           h("div", { class: "tool-group-head" },
-            h("h2", {}, `${category.parentId ? "↳ " : ""}${category.name}（${items.length}）`)),
+            h("h2", {}, `${category.parentId ? "↳ " : ""}${category.name}（${count}）`)),
           items.length
             ? h("div", { class: "tool-grid" }, items.map(toolCard))
-            : h("p", { class: "fine-print" }, "这一组还没有工具。"));
+            : childCount
+              ? h("p", { class: "fine-print" }, "工具在下面的二级分类里。")
+              : h("p", { class: "fine-print" }, "这一组还没有工具。"));
       })
     : h("article", { class: "panel" },
         h("p", { class: "empty-copy" }, "这里还没有工具。"),
