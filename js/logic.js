@@ -339,7 +339,7 @@ export function parseStored(text) {
   const state = defaultState();
   state.openByTime = data.openByTime !== false;
   state.theme = data.theme === "light" ? "light" : "cyber";
-  state.lastSection = ["tools", "experience"].includes(data.lastSection) ? data.lastSection : "reflect";
+  state.lastSection = ["tools", "experience", "blog"].includes(data.lastSection) ? data.lastSection : "reflect";
   state.lastTab = TAB_IDS.includes(data.lastTab) ? data.lastTab : "morning";
   const blocks = [];
   for (const id of TAB_IDS) {

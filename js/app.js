@@ -50,7 +50,7 @@ let embedTimers = [];
 let saveTimer = null;
 
 function savedSection() {
-  return state.lastSection === "tools" || state.lastSection === "experience" ? state.lastSection : "reflect";
+  return ["tools", "experience", "blog"].includes(state.lastSection) ? state.lastSection : "reflect";
 }
 
 function h(tag, props, ...kids) {
@@ -855,6 +855,7 @@ function bottomTabs() {
 function sectionLabel() {
   if (session.section === "tools") return "我的工具";
   if (session.section === "experience") return "经验沉淀";
+  if (session.section === "blog") return "我的博客";
   return "每日三看";
 }
 
@@ -887,11 +888,12 @@ function sectionNav(className = "sections sections-side") {
       sectionButton("tools", "我的工具"),
       allToolsButton(side ? "↳ 所有工具" : "所有工具")),
     sectionButton("reflect", "每日三看"),
-    sectionButton("experience", "经验沉淀"));
+    sectionButton("experience", "经验沉淀"),
+    sectionButton("blog", "我的博客"));
 }
 
 function switchSection(section, filter = "all") {
-  if (!["reflect", "tools", "experience"].includes(section)) return;
+  if (!["reflect", "tools", "experience", "blog"].includes(section)) return;
   const nextFilter = section === "tools" ? filter : "all";
   if (section === session.section && nextFilter === session.categoryFilter && session.view === "browse") return;
   confirmLeave(() => {
@@ -1102,16 +1104,15 @@ function categoryTabs(tools, filterCategories) {
     }, `${category.name}（${categoryTotal(category.id)}）`)));
 }
 
-function renderAllToolsTab() {
-  const url = "https://www.luliming.xyz/tools/";
+function renderEmbedPage(url, title, makeActions = embedActions) {
   return h("div", { class: "app" },
-    sidebar({ actions: browseActions(), tabs: false }),
-    chrome({ actions: browseActions() }),
+    sidebar({ actions: makeActions(), tabs: false }),
+    chrome({ actions: makeActions() }),
     h("main", { class: "stage stage-all-tools", id: "content", tabindex: "-1" },
       h("div", { class: "all-tools-frame" },
         h("iframe", {
           src: url,
-          title: "所有工具",
+          title,
           loading: "lazy",
           allow: "fullscreen",
           referrerpolicy: "no-referrer",
@@ -1119,21 +1120,16 @@ function renderAllToolsTab() {
     bottomTabs());
 }
 
+function renderAllToolsTab() {
+  return renderEmbedPage("https://www.luliming.xyz/tools/", "所有工具");
+}
+
 function renderExperience() {
-  const url = "https://www.luliming.xyz/experience/c/pm";
-  return h("div", { class: "app" },
-    sidebar({ actions: embedActions(), tabs: false }),
-    chrome({ actions: embedActions() }),
-    h("main", { class: "stage stage-all-tools", id: "content", tabindex: "-1" },
-      h("div", { class: "all-tools-frame" },
-        h("iframe", {
-          src: url,
-          title: "经验沉淀",
-          loading: "lazy",
-          allow: "fullscreen",
-          referrerpolicy: "no-referrer",
-        }))),
-    bottomTabs());
+  return renderEmbedPage("https://www.luliming.xyz/experience/c/pm", "经验沉淀");
+}
+
+function renderBlog() {
+  return renderEmbedPage("https://www.luliming.xyz/", "我的博客");
 }
 
 function renderTools() {
@@ -1215,6 +1211,7 @@ function toolCard(tool) {
 function renderBrowse() {
   if (session.section === "tools") return renderTools();
   if (session.section === "experience") return renderExperience();
+  if (session.section === "blog") return renderBlog();
   const meta = tabMeta(session.tab);
   const blocks = visibleBlocks();
   const wide = browseWide();
@@ -2212,7 +2209,9 @@ function render() {
           : session.view === "settings"
             ? renderSettings()
             : renderBrowse();
-  const embedActive = (session.section === "tools" && session.categoryFilter === ALL_TOOLS_TAB) || session.section === "experience";
+  const embedActive = (session.section === "tools" && session.categoryFilter === ALL_TOOLS_TAB)
+    || session.section === "experience"
+    || session.section === "blog";
   const showDecor = session.view === "cover" || (session.view === "browse" && !embedActive);
   const shell = h("div", {}, view, ...(showDecor ? decoration() : []));
   if (session.dialog) shell.inert = true;

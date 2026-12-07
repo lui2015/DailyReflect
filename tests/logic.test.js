@@ -43,6 +43,8 @@ test("stored state defaults to cyber while keeping an explicit light choice", ()
   assert.equal(light.state.theme, "light");
   const experience = parseStored(JSON.stringify({ ...base, lastSection: "experience" }));
   assert.equal(experience.state.lastSection, "experience");
+  const blog = parseStored(JSON.stringify({ ...base, lastSection: "blog" }));
+  assert.equal(blog.state.lastSection, "blog");
 });
 
 test("custom periods stay in morning, noon, evening order around midnight", () => {
