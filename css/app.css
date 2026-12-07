@@ -1621,26 +1621,52 @@ body[data-theme="cyber"] .decor svg path,
 body[data-theme="cyber"] .decor svg circle { stroke: var(--ink); }
 
 /* ===== 所有工具嵌入页 ===== */
-.all-tools-panel { padding: 12px; }
+.stage-all-tools {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding: 0;
+}
+
+.stage-all-tools .category-tabs {
+  flex: none;
+  margin: 12px 12px 10px;
+}
+
+.all-tools-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 18px;
+}
 
 .all-tools-head {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 4px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
 }
 
 .all-tools-head .kicker { margin: 0; }
 .all-tools-head .fine-print { margin: 4px 0 0; }
 
 .all-tools-frame {
-  height: min(72dvh, 820px);
-  min-height: 520px;
+  flex: 1;
+  min-height: 0;
+  height: auto;
   overflow: hidden;
-  border: 1.5px solid var(--line);
-  border-radius: 14px;
+  border: 0;
+  border-radius: 0;
   background: var(--panel);
 }
 
@@ -1652,10 +1678,16 @@ body[data-theme="cyber"] .decor svg circle { stroke: var(--ink); }
   background: var(--panel);
 }
 
+@media (max-width: 767px) {
+  .stage-all-tools { height: calc(100dvh - 68px); }
+  .stage-all-tools .category-tabs { margin: 10px 10px 8px; }
+  .all-tools-panel { border-radius: 14px; }
+  .all-tools-head { padding: 8px 10px; }
+}
+
 @media (max-width: 640px) {
   .sections-top { gap: 6px; }
   .sections-top .section-btn { min-height: 42px; padding: 5px 8px; font-size: 15px; white-space: nowrap; }
   .bar-actions { gap: 6px; }
   .bar-actions .btn { min-height: 42px; padding: 5px 10px; font-size: 13px; white-space: nowrap; }
-  .all-tools-frame { height: 70dvh; min-height: 420px; }
 }
