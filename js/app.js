@@ -1130,7 +1130,7 @@ function renderAllToolsTab() {
 }
 
 function renderExperience() {
-  return renderEmbedPage("https://www.luliming.xyz/experience/c/pm", "经验沉淀");
+  return renderEmbedPage("https://www.luliming.xyz/experience/latest", "经验沉淀");
 }
 
 function renderBlog() {
