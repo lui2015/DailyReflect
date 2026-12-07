@@ -1682,6 +1682,9 @@ body[data-theme="cyber"] .decor svg circle { stroke: var(--ink); }
 @media (max-width: 640px) {
   .bar-inner { gap: 8px; padding: 10px; }
   .sections-top, .sections-top .section-group { gap: 4px; }
+  .sections-top { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .sections-top::-webkit-scrollbar { display: none; }
+  .sections-top .section-group { flex: 0 0 auto; }
   .sections-top .section-btn { min-height: 38px; padding: 4px; font-size: 12px; white-space: nowrap; }
   .bar-actions { gap: 6px; }
   .bar-actions .btn { min-height: 38px; padding: 4px 6px; font-size: 12px; white-space: nowrap; }

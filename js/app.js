@@ -50,7 +50,7 @@ let embedTimers = [];
 let saveTimer = null;
 
 function savedSection() {
-  return ["tools", "experience", "blog"].includes(state.lastSection) ? state.lastSection : "reflect";
+  return ["tools", "experience", "blog", "goals"].includes(state.lastSection) ? state.lastSection : "reflect";
 }
 
 function h(tag, props, ...kids) {
@@ -856,6 +856,7 @@ function sectionLabel() {
   if (session.section === "tools") return "我的工具";
   if (session.section === "experience") return "经验沉淀";
   if (session.section === "blog") return "我的博客";
+  if (session.section === "goals") return "目标管理";
   return "每日三看";
 }
 
@@ -895,11 +896,12 @@ function sectionNav(className = "sections sections-side") {
       allToolsButton(side ? "↳ 所有工具" : "所有工具")),
     reflectEntry,
     sectionButton("experience", "经验沉淀"),
-    sectionButton("blog", "我的博客"));
+    sectionButton("blog", "我的博客"),
+    sectionButton("goals", "目标管理"));
 }
 
 function switchSection(section, filter = "all") {
-  if (!["reflect", "tools", "experience", "blog"].includes(section)) return;
+  if (!["reflect", "tools", "experience", "blog", "goals"].includes(section)) return;
   const nextFilter = section === "tools" ? filter : "all";
   if (section === session.section && nextFilter === session.categoryFilter && session.view === "browse") return;
   confirmLeave(() => {
@@ -1137,6 +1139,10 @@ function renderBlog() {
   return renderEmbedPage("https://www.luliming.xyz/", "我的博客");
 }
 
+function renderGoals() {
+  return renderEmbedPage("https://www.luliming.xyz/TargetSystem/today", "目标管理");
+}
+
 function renderTools() {
   if (session.categoryFilter === ALL_TOOLS_TAB) return renderAllToolsTab();
   const tools = toolList();
@@ -1217,6 +1223,7 @@ function renderBrowse() {
   if (session.section === "tools") return renderTools();
   if (session.section === "experience") return renderExperience();
   if (session.section === "blog") return renderBlog();
+  if (session.section === "goals") return renderGoals();
   const meta = tabMeta(session.tab);
   const blocks = visibleBlocks();
   const wide = browseWide();
@@ -2216,7 +2223,8 @@ function render() {
             : renderBrowse();
   const embedActive = (session.section === "tools" && session.categoryFilter === ALL_TOOLS_TAB)
     || session.section === "experience"
-    || session.section === "blog";
+    || session.section === "blog"
+    || session.section === "goals";
   const showDecor = session.view === "cover" || (session.view === "browse" && !embedActive);
   const shell = h("div", {}, view, ...(showDecor ? decoration() : []));
   if (session.dialog) shell.inert = true;
