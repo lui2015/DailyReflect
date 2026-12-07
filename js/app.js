@@ -1788,6 +1788,22 @@ function renderSettings() {
   const draft = session.periodDraft;
   const hint = h("p", { class: "fine-print", id: "period-hint" }, periodHint(draft));
   const error = h("p", { class: "fine-print", id: "period-error" });
+  const themeOption = (id, name, desc) => h("button", {
+    type: "button",
+    class: "theme-option",
+    "aria-pressed": state.theme === id ? "true" : "false",
+    onclick: () => {
+      if (state.theme === id) return;
+      const next = structuredClone(state);
+      next.theme = id;
+      if (!persist(next)) return;
+      render();
+    },
+  },
+    h("span", { class: `theme-swatch ${id}`, "aria-hidden": "true" }),
+    h("span", { class: "theme-copy" },
+      h("span", { class: "theme-name" }, name),
+      h("span", { class: "theme-desc" }, desc)));
   const inputs = {};
   for (const tab of TABS.filter((item) => !item.special)) {
     inputs[tab.id] = h("input", { type: "time", id: `start-${tab.id}`, value: draft[tab.id], required: "required" });
@@ -1815,6 +1831,11 @@ function renderSettings() {
         h("h2", { class: "panel-title" }, "打开时"),
         h("label", { class: "switch" }, openByTime, "按时间打开"),
         h("p", { class: "fine-print" }, "打开时进入当前时段。关掉后，停在上次看的那一页。")),
+      h("section", { class: "panel" },
+        h("h2", { class: "panel-title" }, "主题"),
+        h("div", { class: "theme-options", role: "group", "aria-label": "页面主题" },
+          themeOption("light", "纸张", "柔和暖色，安安静静。"),
+          themeOption("cyber", "赛博朋克", "霓虹暗色，今晚更亮。"))),
       h("section", { class: "panel" },
         h("h2", { class: "panel-title" }, "时段"),
         h("form", {
@@ -2085,6 +2106,7 @@ function focusSelectedTab() {
 
 function render() {
   clearEmbedTimers();
+  document.body.dataset.theme = state.theme === "cyber" ? "cyber" : "light";
   document.body.dataset.period = session.tab;
   document.body.dataset.section = session.section;
   const single = session.view === "browse" && isSingleFit() && window.innerWidth < 1024;

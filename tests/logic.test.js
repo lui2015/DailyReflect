@@ -168,6 +168,7 @@ test("embed width and row height survive a reload", () => {
 test("stored state round-trips and unknown versions stay untouched", () => {
   const state = defaultState();
   state.seenCover = true;
+  state.theme = "cyber";
   state.tabs.morning.blocks.push({
     id: "t1",
     type: "text",
@@ -177,6 +178,7 @@ test("stored state round-trips and unknown versions stay untouched", () => {
   });
   const parsed = parseStored(JSON.stringify(state));
   assert.equal(parsed.ok, true);
+  assert.equal(parsed.state.theme, "cyber");
   assert.equal(parsed.state.tabs.morning.blocks[0].text.todos[0].done, true);
   assert.equal(parseStored('{"version":2}').ok, false);
 
