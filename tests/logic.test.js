@@ -196,3 +196,45 @@ test("stored state round-trips and unknown versions stay untouched", () => {
   store.save(defaultState(), { force: true });
   assert.equal(JSON.parse(storage.getItem("daily-reflect-state")).version, 1);
 });
+
+test("tools keep valid categories and old tools fall back to default", () => {
+  const state = defaultState();
+  state.seenCover = true;
+  state.categories.push({ id: "work", name: "工作", parentId: "" });
+  state.tools.push({ id: "t1", name: "Stock", type: "link", url: "https://example.com", categoryId: "work" });
+  state.tools.push({ id: "t2", name: "Legacy", type: "link", url: "https://example.org" });
+  const parsed = parseStored(JSON.stringify(state));
+  assert.deepEqual(parsed.state.categories, [
+    { id: "default", name: "默认", parentId: "" },
+    { id: "work", name: "工作", parentId: "" },
+  ]);
+  assert.equal(parsed.state.tools[0].categoryId, "work");
+  assert.equal(parsed.state.tools[1].categoryId, "default");
+
+  const legacy = {
+    ...JSON.parse(JSON.stringify(state)),
+    categories: undefined,
+    tools: [{ id: "old", name: "Old", type: "link", url: "https://old.example" }],
+  };
+  const migrated = parseStored(JSON.stringify(legacy));
+  assert.equal(migrated.state.tools[0].categoryId, "default");
+});
+
+test("categories keep two levels and repair invalid parents", () => {
+  const state = defaultState();
+  state.categories.push(
+    { id: "work", name: "工作", parentId: "" },
+    { id: "reading", name: "阅读", parentId: "work" },
+    { id: "lost", name: "丢失父级", parentId: "missing" },
+  );
+  const parsed = parseStored(JSON.stringify(state));
+  assert.equal(parsed.state.categories.find((category) => category.id === "reading").parentId, "work");
+  assert.equal(parsed.state.categories.find((category) => category.id === "lost").parentId, "");
+
+  const noTop = {
+    ...JSON.parse(JSON.stringify(state)),
+    categories: [{ id: "only", name: "只有二级", parentId: "ghost" }],
+  };
+  const repaired = parseStored(JSON.stringify(noTop));
+  assert.equal(repaired.state.categories[0].parentId, "");
+});

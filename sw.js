@@ -1,4 +1,4 @@
-const CACHE = "daily-reflect-v1";
+const CACHE = "daily-reflect-v5";
 const FILES = [
   "./",
   "./index.html",
@@ -31,6 +31,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/DailyReflect/api/")) return;
   event.respondWith(
       fetch(request, { cache: "no-store" })
       .then((response) => {

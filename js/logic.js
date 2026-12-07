@@ -2,15 +2,17 @@ export const TABS = [
   { id: "morning", label: "早", name: "早晨", empty: "早晨这一格还空着。" },
   { id: "noon", label: "中", name: "午间", empty: "午间这一格还空着。" },
   { id: "evening", label: "晚", name: "夜晚", empty: "夜晚这一格还空着。" },
+  { id: "tools", label: "工具", name: "我的工具", special: true, empty: "这里还没有工具。" },
 ];
 
-const TAB_IDS = TABS.map((tab) => tab.id);
+const TAB_IDS = TABS.filter((tab) => !tab.special).map((tab) => tab.id);
 const HEIGHTS = ["fit", "half", "tall"];
 
 export function defaultState() {
   return {
     version: 1,
     openByTime: true,
+    lastSection: "reflect",
     lastTab: "morning",
     seenCover: false,
     periods: {
@@ -23,7 +25,37 @@ export function defaultState() {
       noon: { blocks: [] },
       evening: { blocks: [] },
     },
+    categories: [{ id: "default", name: "默认", parentId: "" }],
+    tools: [],
   };
+}
+
+export function normalizeCategory(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const id = typeof value.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.id) ? value.id : "";
+  const name = typeof value.name === "string" ? value.name.trim().slice(0, 20) : "";
+  if (!id || !name) return null;
+  const parentId = typeof value.parentId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.parentId) ? value.parentId : "";
+  return { id, name, parentId };
+}
+
+export function normalizeTool(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const id = typeof value.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.id) ? value.id : "";
+  const name = typeof value.name === "string" ? value.name.trim().slice(0, 40) : "";
+  if (!id || !name) return null;
+  const categoryId = typeof value.categoryId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.categoryId) ? value.categoryId : "";
+  if (value.type === "link") {
+    const url = typeof value.url === "string" ? value.url.trim() : "";
+    if (!url || url.length > 2000) return null;
+    return { id, name, type: "link", url, categoryId };
+  }
+  if (value.type === "html") {
+    const fileId = typeof value.fileId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.fileId) ? value.fileId : "";
+    if (!fileId) return null;
+    return { id, name, type: "html", fileId, categoryId };
+  }
+  return null;
 }
 
 export function minutesOf(value) {
@@ -304,6 +336,7 @@ export function parseStored(text) {
   }
   const state = defaultState();
   state.openByTime = data.openByTime !== false;
+  state.lastSection = data.lastSection === "tools" ? "tools" : "reflect";
   state.lastTab = TAB_IDS.includes(data.lastTab) ? data.lastTab : "morning";
   const blocks = [];
   for (const id of TAB_IDS) {
@@ -314,6 +347,27 @@ export function parseStored(text) {
     blocks.push(...state.tabs[id].blocks);
   }
   if (!validatePeriods(state.periods).ok) state.periods = defaultState().periods;
-  state.seenCover = typeof data.seenCover === "boolean" ? data.seenCover : blocks.length > 0;
+  if (Array.isArray(data.categories)) {
+    const parsed = data.categories
+      .map(normalizeCategory)
+      .filter((category, index, list) => category && list.findIndex((item) => item?.id === category.id) === index);
+    if (parsed.length) state.categories = parsed;
+  }
+  const topIds = new Set(state.categories.filter((category) => !category.parentId).map((category) => category.id));
+  if (!topIds.size) {
+    state.categories[0].parentId = "";
+    topIds.add(state.categories[0].id);
+  }
+  state.categories.forEach((category) => {
+    if (category.parentId && (!topIds.has(category.parentId) || category.parentId === category.id)) category.parentId = "";
+  });
+  const categoryIds = state.categories.map((category) => category.id);
+  if (Array.isArray(data.tools)) {
+    state.tools = data.tools
+      .map(normalizeTool)
+      .filter(Boolean)
+      .map((tool) => ({ ...tool, categoryId: categoryIds.includes(tool.categoryId) ? tool.categoryId : categoryIds[0] }));
+  }
+  state.seenCover = typeof data.seenCover === "boolean" ? data.seenCover : blocks.length > 0 || state.tools.length > 0;
   return { ok: true, state };
 }

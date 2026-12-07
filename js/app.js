@@ -8,14 +8,17 @@ import {
   resizeFrame,
   rotationFrom,
   moveItem,
+  normalizeCategory,
+  normalizeTool,
   normalizeUrl,
   parseStored,
   tabForTime,
   validatePeriods,
 } from "./logic.js";
 import { createStore } from "./store.js";
+import { api } from "./api.js";
 
-const store = createStore(window.localStorage);
+let store = createStore(window.localStorage);
 const TITLE_MAX = 40;
 const BODY_MAX = 5000;
 const TODO_MAX = 200;
@@ -23,6 +26,8 @@ const EMBED_WAIT = 12000;
 
 const session = {
   view: "cover",
+  section: "reflect",
+  categoryFilter: "all",
   tab: "morning",
   editor: null,
   dialog: null,
@@ -34,10 +39,14 @@ const session = {
   focusSelector: "",
   lastViewKey: "",
   hintHidden: false,
+  user: null,
+  loginError: "",
+  users: null,
 };
 
 let state = defaultState();
 let embedTimers = [];
+let saveTimer = null;
 
 function h(tag, props, ...kids) {
   const node = document.createElement(tag);
@@ -88,7 +97,7 @@ function tabMeta(id) {
 }
 
 function visibleBlocks(id = session.tab) {
-  return state.tabs[id].blocks.filter((block) => !block.hidden);
+  return (state.tabs[id]?.blocks || []).filter((block) => !block.hidden);
 }
 
 function isSingleFit() {
@@ -118,11 +127,23 @@ function messageFor(error) {
   return "这一格没能留下，请检查浏览器是否禁止了本站存储";
 }
 
+function scheduleRemoteSave() {
+  if (!session.user) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    api.saveState(state).catch(() => {
+      session.notice = "设置没能同步到服务器，请检查网络后重试。";
+      if (session.view !== "edit") render();
+    });
+  }, 500);
+}
+
 function persist(next) {
   try {
     store.save(next);
     state = next;
     if (!session.unreadable) session.notice = "";
+    scheduleRemoteSave();
     return true;
   } catch (error) {
     session.notice = messageFor(error);
@@ -187,12 +208,15 @@ function goBrowse() {
 }
 
 function switchTab(id) {
+  if (!TABS.some((tab) => !tab.special && tab.id === id)) return;
   const fromTab = Boolean(document.activeElement?.getAttribute?.("data-tab"));
   confirmLeave(() => {
+    session.section = "reflect";
     session.tab = id;
     if (session.view !== "organize") session.view = "browse";
     const next = structuredClone(state);
     next.lastTab = id;
+    next.lastSection = "reflect";
     persist(next);
     if (fromTab) session.focusTabId = id;
     render();
@@ -231,7 +255,7 @@ function openEmbedEditor(block) {
 }
 
 function openSettings() {
-  confirmLeave(() => {
+  confirmLeave(async () => {
     session.periodDraft = {
       morning: state.periods.morning.start,
       noon: state.periods.noon.start,
@@ -239,8 +263,70 @@ function openSettings() {
     };
     session.periodBaseline = JSON.stringify(session.periodDraft);
     session.view = "settings";
+    session.users = null;
+    if (session.user?.isAdmin) {
+      try { session.users = (await api.users()).users; } catch { session.users = []; }
+    }
     render();
   });
+}
+
+async function applySession(user) {
+  session.user = user;
+  session.loginError = "";
+  const scopedKey = `daily-reflect-state:${user.username}`;
+  store = createStore(window.localStorage, scopedKey);
+  let loaded = store.load();
+  try {
+    if (user.username === "luli" && !window.localStorage.getItem(scopedKey)) {
+      const legacy = window.localStorage.getItem("daily-reflect-state");
+      if (legacy) {
+        const parsed = parseStored(legacy);
+        if (parsed.ok) {
+          loaded = { state: parsed.state, unreadable: false, storageBlocked: loaded.storageBlocked };
+          store.save(loaded.state);
+        }
+      }
+    }
+  } catch { /* 本地存储不可用时不迁移，继续用服务端记录 */ }
+  state = loaded.state;
+  session.unreadable = loaded.unreadable;
+  try {
+    const remote = await api.getState();
+    if (remote.state) {
+      const parsed = parseStored(JSON.stringify(remote.state));
+      if (parsed.ok) state = parsed.state;
+      store.save(state, { force: true });
+    } else {
+      await api.saveState(state);
+    }
+  } catch {
+    session.notice = "没能连上服务器，暂时使用本机记录。";
+  }
+  session.section = state.lastSection === "tools" ? "tools" : "reflect";
+  session.tab = state.openByTime ? tabForTime(state.periods, new Date()) : state.lastTab;
+  if (loaded.unreadable) {
+    session.notice = "这份本机记录认不出来，原来的内容还留着。可以在设置里清除后重新开始。";
+    session.view = "browse";
+  } else if (loaded.storageBlocked) {
+    session.notice = "浏览器禁止了本站存储，写下的内容留不住。";
+    session.view = "browse";
+  } else {
+    session.view = state.seenCover ? "browse" : "cover";
+  }
+}
+
+async function handleLogout() {
+  clearTimeout(saveTimer);
+  if (session.user) {
+    try { await api.saveState(state); } catch { /* 离线时保留本机记录 */ }
+    await api.logout().catch(() => {});
+  }
+  session.user = null;
+  session.users = null;
+  session.notice = "";
+  session.view = "login";
+  render();
 }
 
 function saveTextEditor() {
@@ -712,7 +798,7 @@ function hintWasDismissed() {
 function emptyHint() {
   if (hintWasDismissed()) return null;
   if (!visibleBlocks().length) return null;
-  const empty = TABS.filter((tab) => tab.id !== session.tab && visibleBlocks(tab.id).length === 0);
+  const empty = TABS.filter((tab) => !tab.special && tab.id !== session.tab && visibleBlocks(tab.id).length === 0);
   if (!empty.length) return null;
   const names = empty.map((tab) => tab.name).join("和");
   return h("div", { class: "hint" },
@@ -744,15 +830,86 @@ function tabButton(tab) {
 }
 
 function tabList(className) {
-  return h("nav", { class: className, role: "tablist", "aria-label": "一天三段" }, TABS.map(tabButton));
+  const tabs = TABS.filter((tab) => !tab.special);
+  return h("nav", { class: className, role: "tablist", "aria-label": "一天三段" }, tabs.map(tabButton));
 }
 
-function chrome({ title, actions, tabs, wide }) {
+function bottomTabs() {
+  return session.section === "reflect" ? tabList("tabs tabs-bottom") : null;
+}
+
+function sectionLabel() {
+  return session.section === "tools" ? "我的工具" : "每日三省";
+}
+
+function sectionButton(section, label) {
+  const selected = session.section === section;
+  return h("button", {
+    type: "button",
+    class: "section-btn",
+    "aria-current": selected ? "page" : "false",
+    "data-section": section,
+    onclick: () => switchSection(section),
+  }, label);
+}
+
+function sectionNav(className = "sections sections-side") {
+  return h("nav", { class: className, "aria-label": "主导航" },
+    sectionButton("tools", "我的工具"),
+    sectionButton("reflect", "每日三省"));
+}
+
+function switchSection(section) {
+  if (section !== "reflect" && section !== "tools") return;
+  if (section === session.section) return;
+  confirmLeave(() => {
+    session.section = section;
+    session.view = "browse";
+    session.editor = null;
+    session.periodDraft = null;
+    const next = structuredClone(state);
+    next.lastSection = section;
+    persist(next);
+    render();
+  });
+}
+
+function sidebar({ title, actions, tabs }) {
+  return h("aside", { class: "sidebar" },
+    sectionNav(),
+    title ? h("p", { class: "side-title" }, title) : null,
+    tabs ? tabList("tabs tabs-side side-tabs") : null,
+    h("div", { class: "side-actions" }, actions));
+}
+
+function browseActions() {
+  return [
+    h("button", { type: "button", class: "btn btn-small", onclick: () => { session.view = "organize"; render(); } }, session.section === "tools" ? "管理工具" : "整理"),
+    h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置"),
+  ];
+}
+
+function organizeActions() {
+  return [h("button", { type: "button", class: "btn btn-primary btn-small", onclick: goBrowse }, "完成")];
+}
+
+function editorActions() {
+  return [
+    h("button", { type: "button", class: "btn btn-small", onclick: () => confirmLeave(goBrowse) }, "取消"),
+    h("button", { type: "submit", class: "btn btn-primary btn-small", form: "editor-form", "data-save": "true" }, "保存"),
+  ];
+}
+
+function settingsActions() {
+  return [h("button", { type: "button", class: "btn btn-primary btn-small", onclick: () => confirmLeave(goBrowse) }, "完成")];
+}
+
+function chrome({ title, actions, wide }) {
   return h("div", { class: wide ? "chrome chrome-wide" : "chrome" },
     h("div", { class: "bar-inner" },
-      title || h("p", { class: "brand" }, "每日三省"),
-      h("div", { class: "bar-actions" }, actions)),
-    tabs ? tabList("tabs tabs-top") : null);
+      sectionNav("sections sections-top"),
+      title || h("p", { class: "brand" }, sectionLabel()),
+      h("div", { class: "bar-actions" }, actions)));
 }
 
 function notice() {
@@ -763,6 +920,44 @@ function notice() {
 function decoration() {
   const kind = session.tab === "noon" ? "cloud" : session.tab === "evening" ? "star" : "sun";
   return [h("div", { class: "decor decor-left", "aria-hidden": "true" }, icon(kind)), h("div", { class: "decor decor-right", "aria-hidden": "true" }, icon(kind))];
+}
+
+function renderLogin() {
+  const username = h("input", {
+    type: "text", id: "login-user", autocomplete: "username", autofocus: true, required: "required",
+  });
+  const password = h("input", {
+    type: "password", id: "login-pass", autocomplete: "current-password", required: "required",
+  });
+  const error = h("p", { class: "login-error", role: "alert" }, session.loginError);
+  const submit = h("button", { type: "submit", class: "btn btn-primary login-submit" }, "登录");
+  return h("main", { class: "login-screen", id: "content" },
+    h("form", {
+      class: "login-card",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        error.textContent = "";
+        submit.disabled = true;
+        try {
+          const data = await api.login(username.value.trim(), password.value);
+          await applySession(data.user);
+          render();
+        } catch (err) {
+          session.loginError = err.message;
+          error.textContent = err.message;
+          password.value = "";
+          password.focus();
+        } finally {
+          submit.disabled = false;
+        }
+      },
+    },
+      h("p", { class: "login-brand" }, "每日三省"),
+      h("p", { class: "login-lede" }, "一天三次，只看你为自己留下的那一页。"),
+      h("label", { class: "field", htmlFor: "login-user" }, h("span", {}, "账号"), username),
+      h("label", { class: "field", htmlFor: "login-pass" }, h("span", {}, "密码"), password),
+      error,
+      submit));
 }
 
 function renderCover() {
@@ -782,6 +977,8 @@ function renderCover() {
           const next = structuredClone(state);
           next.seenCover = true;
           next.lastTab = tabForTime(next.periods, new Date());
+          next.lastSection = "reflect";
+          session.section = "reflect";
           session.tab = next.lastTab;
           if (!persist(next)) {
             render();
@@ -793,21 +990,128 @@ function renderCover() {
       }, "从现在开始")));
 }
 
+function toolList() {
+  return state.tools || [];
+}
+
+function categoryList() {
+  const list = state.categories || [];
+  return list.length ? list : defaultState().categories;
+}
+
+function toolsInCategory(id) {
+  return toolList().filter((tool) => tool.categoryId === id);
+}
+
+function categoryById(id) {
+  return categoryList().find((category) => category.id === id) || null;
+}
+
+function categoryName(id) {
+  const category = categoryById(id);
+  if (!category) return "未分类";
+  return category.parentId ? `${categoryName(category.parentId)} / ${category.name}` : category.name;
+}
+
+function topCategories() {
+  return categoryList().filter((category) => !category.parentId);
+}
+
+function childCategories(parentId) {
+  return categoryList().filter((category) => category.parentId === parentId);
+}
+
+function categoryTotal(id) {
+  return toolsInCategory(id).length + childCategories(id).reduce((sum, category) => sum + toolsInCategory(category.id).length, 0);
+}
+
+function categoryDescendantIds(id) {
+  return childCategories(id).map((category) => category.id);
+}
+
+function categoryOptions() {
+  return topCategories().map((top) => h("optgroup", { label: top.name },
+    h("option", { value: top.id }, top.name),
+    ...childCategories(top.id).map((child) => h("option", { value: child.id }, `　↳ ${child.name}`))));
+}
+
+function visibleCategories() {
+  const categories = categoryList();
+  if (session.categoryFilter === "all") return categories;
+  const selected = categories.find((category) => category.id === session.categoryFilter);
+  if (!selected) return categories;
+  if (selected.parentId) return [selected];
+  return [selected, ...childCategories(selected.id)];
+}
+
+function setCategoryFilter(id) {
+  session.categoryFilter = id;
+  render();
+}
+
+function renderTools() {
+  const tools = toolList();
+  const categories = categoryList();
+  if (session.categoryFilter !== "all" && !categories.some((category) => category.id === session.categoryFilter)) {
+    session.categoryFilter = "all";
+  }
+  const shown = visibleCategories();
+  const groups = tools.length
+    ? shown.map((category) => {
+        const items = toolsInCategory(category.id);
+        return h("section", { class: category.parentId ? "tool-group tool-subgroup" : "tool-group" },
+          h("div", { class: "tool-group-head" },
+            h("h2", {}, `${category.parentId ? "↳ " : ""}${category.name}（${items.length}）`)),
+          items.length
+            ? h("div", { class: "tool-grid" }, items.map(toolCard))
+            : h("p", { class: "fine-print" }, "这一组还没有工具。"));
+      })
+    : h("article", { class: "panel" },
+        h("p", { class: "empty-copy" }, "这里还没有工具。"),
+        h("p", { class: "fine-print" }, "到「管理工具」里可以新增分类、添加网址或上传 HTML。"));
+  return h("div", { class: "app" },
+    sidebar({ actions: browseActions(), tabs: false }),
+    chrome({ actions: browseActions() }),
+    h("main", { class: "stage", id: "content", tabindex: "-1" },
+      notice(),
+      h("nav", { class: "category-tabs", "aria-label": "工具分类" },
+        h("button", {
+          type: "button",
+          class: "category-tab",
+          "aria-selected": session.categoryFilter === "all" ? "true" : "false",
+          onclick: () => setCategoryFilter("all"),
+        }, `全部（${tools.length}）`),
+        categories.map((category) => h("button", {
+          type: "button",
+          class: "category-tab",
+          "aria-selected": session.categoryFilter === category.id ? "true" : "false",
+          onclick: () => setCategoryFilter(category.id),
+        }, `${category.parentId ? "↳ " : ""}${category.name}（${categoryTotal(category.id)}）`))),
+      groups),
+    bottomTabs());
+}
+
+function toolCard(tool) {
+  const url = tool.type === "link" ? tool.url : `/DailyReflect/api/tools/file/${tool.fileId}`;
+  return h("button", {
+    type: "button", class: "tool-card", title: url,
+    onclick: () => window.open(url, "_blank", "noopener,noreferrer"),
+  },
+    h("span", { class: "tool-icon", "aria-hidden": "true" }, tool.type === "link" ? "↗" : "▤"),
+    h("span", { class: "tool-name" }, tool.name),
+    h("span", { class: "tool-type" }, tool.type === "link" ? "网页" : "HTML"));
+}
+
 function renderBrowse() {
+  if (session.section === "tools") return renderTools();
   const meta = tabMeta(session.tab);
   const blocks = visibleBlocks();
   const wide = browseWide();
   const texts = blocks.filter((block) => block.type === "text");
   const embeds = blocks.filter((block) => block.type === "embed");
   return h("div", { class: "app" },
-    chrome({
-      wide,
-      actions: [
-        h("button", { type: "button", class: "btn btn-small", onclick: () => { session.view = "organize"; render(); } }, "整理"),
-        h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置"),
-      ],
-      tabs: true,
-    }),
+    sidebar({ actions: browseActions(), tabs: true }),
+    chrome({ wide, actions: browseActions() }),
     h("main", { class: wide ? "stage stage-wide" : "stage", id: "content", tabindex: "-1" },
       notice(),
       h("h1", { class: "kicker" }, meta.name),
@@ -815,21 +1119,54 @@ function renderBrowse() {
       texts.map((block) => textPanel(block)),
       embeds.length ? freeCanvas(embeds) : null,
       blocks.length ? null : emptyPanel()),
-    tabList("tabs tabs-bottom"));
+    bottomTabs());
+}
+
+function renderToolsManage() {
+  const tools = toolList();
+  const categoryRow = (category, child = false) => h("li", { class: child ? "block-row tool-manage-row is-child" : "block-row tool-manage-row" },
+    h("span", {}, `${child ? "↳ " : ""}${category.name}（${child ? toolsInCategory(category.id).length : categoryTotal(category.id)}）`),
+    h("div", { class: "row-actions" },
+      h("button", { type: "button", class: "btn btn-small", onclick: () => openCategoryEditor(category) }, "改名"),
+      h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteCategory(category) }, "删除")));
+  const categoryRows = [];
+  topCategories().forEach((category) => {
+    categoryRows.push(categoryRow(category));
+    childCategories(category.id).forEach((child) => categoryRows.push(categoryRow(child, true)));
+  });
+  const toolRows = tools.map((tool) => h("li", { class: "block-row tool-manage-row" },
+    h("span", {}, `${tool.name} · ${categoryName(tool.categoryId)}（${tool.type === "link" ? "网页" : "HTML"}）`),
+    h("div", { class: "row-actions" },
+      h("button", { type: "button", class: "btn btn-small", onclick: () => openToolEditor(tool) }, "编辑"),
+      h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteTool(tool) }, "删除"))));
+  return h("div", { class: "app" },
+    sidebar({ title: "整理 · 我的工具", actions: organizeActions(), tabs: false }),
+    chrome({ title: h("h1", { class: "brand" }, "整理 · 我的工具"), actions: organizeActions() }),
+    h("main", { class: "stage", id: "content" },
+      notice(),
+      h("div", { class: "add-row" },
+        h("button", { type: "button", class: "btn btn-primary", onclick: () => openToolEditor(null) }, "添加工具"),
+        h("button", { type: "button", class: "btn", onclick: () => openCategoryEditor(null) }, "新增分类")),
+      h("section", { class: "panel manage-list" },
+        h("p", { class: "fine-print" }, "分类"),
+        h("ul", { class: "rows" }, categoryRows)),
+      tools.length
+        ? h("section", { class: "panel manage-list" },
+            h("p", { class: "fine-print" }, "工具"),
+            h("ul", { class: "rows" }, toolRows))
+        : h("article", { class: "panel" }, h("p", { class: "empty-copy" }, "这里还没有工具。"))),
+    bottomTabs());
 }
 
 function renderOrganize() {
+  if (session.section === "tools") return renderToolsManage();
   const meta = tabMeta(session.tab);
   const blocks = state.tabs[session.tab].blocks;
   const embeds = visibleBlocks().filter((block) => block.type === "embed");
   const wide = browseWide();
   return h("div", { class: "app" },
-    chrome({
-      wide,
-      title: h("h1", { class: "brand" }, `整理 · ${meta.label}`),
-      actions: [h("button", { type: "button", class: "btn btn-primary btn-small", onclick: goBrowse }, "完成")],
-      tabs: true,
-    }),
+    sidebar({ title: `整理 · ${meta.label}`, actions: organizeActions(), tabs: true }),
+    chrome({ wide, title: h("h1", { class: "brand" }, `整理 · ${meta.label}`), actions: organizeActions() }),
     h("main", { class: wide ? "stage stage-wide" : "stage", id: "content" },
       notice(),
       h("div", { class: "add-row" },
@@ -841,7 +1178,7 @@ function renderOrganize() {
       blocks.length
         ? h("section", { class: "panel manage-list" }, h("ul", { class: "rows" }, blocks.map((block, index) => organizeRow(block, index, blocks.length))))
         : h("article", { class: "panel" }, h("p", { class: "empty-copy" }, meta.empty))),
-    tabList("tabs tabs-bottom"));
+    bottomTabs());
 }
 
 function organizeRow(block, index, total) {
@@ -894,6 +1231,259 @@ function bindLimited(input, max, assign, count) {
   input.addEventListener("input", () => { if (!composing) apply(); else assign(input.value); });
 }
 
+function openToolEditor(tool) {
+  const categories = categoryList();
+  const preferred = session.categoryFilter !== "all" && categories.some((category) => category.id === session.categoryFilter)
+    ? session.categoryFilter
+    : categories[0]?.id || "default";
+  session.editor = {
+    kind: "tool",
+    id: tool?.id || null,
+    name: tool?.name || "",
+    type: tool?.type || "link",
+    url: tool?.url || "",
+    fileId: tool?.fileId || "",
+    fileData: "",
+    fileName: "",
+    categoryId: tool?.categoryId || preferred,
+  };
+  session.view = "tool-editor";
+  render();
+}
+
+function toolEditorActions() {
+  return [
+    h("button", { type: "button", class: "btn btn-small", onclick: () => confirmLeave(() => {
+      session.editor = null;
+      session.section = "tools";
+      session.view = "browse";
+      render();
+    }) }, "取消"),
+    h("button", { type: "submit", class: "btn btn-primary btn-small", form: "tool-form" }, "保存"),
+  ];
+}
+
+function confirmDeleteTool(tool) {
+  openDialog({
+    message: `删除工具「${tool.name}」？`,
+    confirmLabel: "删除", cancelLabel: "取消", tone: "danger",
+    onConfirm: async () => {
+      const next = structuredClone(state);
+      next.tools = (next.tools || []).filter((item) => item.id !== tool.id);
+      persist(next);
+      if (tool.type === "html" && tool.fileId) api.deleteToolFile(tool.fileId).catch(() => {});
+      render();
+    },
+  });
+}
+
+function renderToolEditor() {
+  const editor = session.editor;
+  const name = h("input", { type: "text", id: "tool-name", value: editor.name, maxlength: "40", placeholder: "工具名称" });
+  const url = h("input", { type: "text", id: "tool-url", value: editor.url, placeholder: "https://example.com" });
+  const file = h("input", { type: "file", id: "tool-file", accept: ".html,.htm,text/html" });
+  const categorySelect = h("select", {
+    id: "tool-category",
+    onchange: (event) => { editor.categoryId = event.target.value; },
+  }, categoryOptions());
+  categorySelect.value = editor.categoryId;
+  const error = h("p", { class: "fine-print", role: "alert" }, "");
+  const linkFields = h("div", { class: "tool-fields" },
+    h("label", { class: "field", htmlFor: "tool-url" }, h("span", {}, "网页地址"), url));
+  const htmlFields = h("div", { class: "tool-fields" },
+    h("label", { class: "field", htmlFor: "tool-file" }, h("span", {}, "选择 HTML 文件（不超过 2MB）"), file),
+    editor.fileId ? h("p", { class: "fine-print" }, "已上传过一个 HTML，重新选择文件即可替换。") : null);
+  const typeSelect = h("select", { id: "tool-type", onchange: (event) => {
+    editor.type = event.target.value;
+    linkFields.hidden = editor.type !== "link";
+    htmlFields.hidden = editor.type !== "html";
+  } },
+    h("option", { value: "link" }, "跳转链接"),
+    h("option", { value: "html" }, "上传的 HTML"));
+  typeSelect.value = editor.type;
+  linkFields.hidden = editor.type !== "link";
+  htmlFields.hidden = editor.type !== "html";
+  file.addEventListener("change", async () => {
+    const chosen = file.files?.[0];
+    if (!chosen) return;
+    error.textContent = "";
+    try {
+      editor.fileName = chosen.name;
+      editor.fileData = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("读取文件失败"));
+        reader.readAsDataURL(chosen);
+      });
+    } catch (err) {
+      error.textContent = err.message;
+    }
+  });
+  const form = h("form", {
+    id: "tool-form", class: "tool-form",
+    onsubmit: async (event) => {
+      event.preventDefault();
+      error.textContent = "";
+      const label = name.value.trim();
+      if (!label) { error.textContent = "给工具起个名字。"; return; }
+      let nextTool;
+      if (editor.type === "link") {
+        const result = normalizeUrl(url.value);
+        if (!result.ok) { error.textContent = result.message; return; }
+        nextTool = { id: editor.id || crypto.randomUUID(), name: label, type: "link", url: result.url, categoryId: editor.categoryId };
+      } else {
+        let fileId = editor.fileId;
+        if (editor.fileData) {
+          try {
+            fileId = (await api.uploadHtml(editor.fileData, editor.fileName)).id;
+          } catch (err) { error.textContent = err.message; return; }
+        }
+        if (!fileId) { error.textContent = "请选择 HTML 文件。"; return; }
+        nextTool = { id: editor.id || crypto.randomUUID(), name: label, type: "html", fileId, categoryId: editor.categoryId };
+      }
+      const next = structuredClone(state);
+      const tools = next.tools || [];
+      const index = tools.findIndex((item) => item.id === editor.id);
+      const previous = index >= 0 ? tools[index] : null;
+      if (index >= 0) tools[index] = nextTool; else tools.push(nextTool);
+      next.tools = tools;
+      if (!persist(next)) return;
+      if (previous?.type === "html" && previous.fileId !== nextTool.fileId) {
+        api.deleteToolFile(previous.fileId).catch(() => {});
+      }
+      session.editor = null;
+      session.section = "tools";
+      session.view = "browse";
+      render();
+    },
+  },
+    h("label", { class: "field", htmlFor: "tool-name" }, h("span", {}, "名称"), name),
+    h("label", { class: "field", htmlFor: "tool-category" }, h("span", {}, "分类"), categorySelect),
+    h("label", { class: "field", htmlFor: "tool-type" }, h("span", {}, "类型"), typeSelect),
+    linkFields,
+    htmlFields,
+    error);
+  return h("div", { class: "app" },
+    sidebar({ title: editor.id ? "编辑工具" : "添加工具", actions: toolEditorActions() }),
+    chrome({ title: h("h1", { class: "brand" }, editor.id ? "编辑工具" : "添加工具"), actions: toolEditorActions() }),
+    h("main", { class: "stage", id: "content" }, notice(), form),
+    bottomTabs());
+}
+
+function openCategoryEditor(category) {
+  session.editor = {
+    kind: "category",
+    id: category?.id || null,
+    name: category?.name || "",
+    parentId: category?.parentId || "",
+  };
+  session.view = "category-editor";
+  render();
+}
+
+function categoryEditorActions() {
+  return [
+    h("button", { type: "button", class: "btn btn-small", onclick: () => confirmLeave(() => {
+      session.editor = null;
+      session.section = "tools";
+      session.view = "browse";
+      render();
+    }) }, "取消"),
+    h("button", { type: "submit", class: "btn btn-primary btn-small", form: "category-form" }, "保存"),
+  ];
+}
+
+function confirmDeleteCategory(category) {
+  const categories = categoryList();
+  const children = childCategories(category.id);
+  if (!category.parentId && topCategories().length <= 1) {
+    session.notice = "至少保留一个一级分类。";
+    render();
+    return;
+  }
+  const remaining = categories.filter((item) => item.id !== category.id);
+  const fallback = category.parentId
+    ? categoryById(category.parentId)
+    : (children[0] || remaining.find((item) => !item.parentId) || remaining[0]);
+  const message = category.parentId
+    ? `删除二级分类「${category.name}」？其中的工具会移到「${fallback.name}」。`
+    : children.length
+      ? `删除一级分类「${category.name}」？二级分类会提升为一级，直接放在它下面的工具会移到「${fallback.name}」。`
+      : `删除一级分类「${category.name}」？其中的工具会移到「${fallback.name}」。`
+  openDialog({
+    message,
+    confirmLabel: "删除", cancelLabel: "取消", tone: "danger",
+    onConfirm: () => {
+      const next = structuredClone(state);
+      next.categories = remaining.map((item) => (!category.parentId && item.parentId === category.id
+        ? { ...item, parentId: "" }
+        : { ...item }));
+      next.tools = toolList().map((tool) => tool.categoryId === category.id
+        ? { ...tool, categoryId: fallback.id }
+        : { ...tool });
+      if (session.categoryFilter === category.id) session.categoryFilter = "all";
+      persist(next);
+      render();
+    },
+  });
+}
+
+function renderCategoryEditor() {
+  const editor = session.editor;
+  const name = h("input", { type: "text", id: "category-name", value: editor.name, maxlength: "20", placeholder: "分类名称" });
+  const excluded = new Set([editor.id, ...(editor.id ? categoryDescendantIds(editor.id) : [])].filter(Boolean));
+  const parent = h("select", { id: "category-parent" },
+    h("option", { value: "" }, "一级分类"),
+    topCategories().filter((category) => !excluded.has(category.id))
+      .map((category) => h("option", { value: category.id }, category.name)));
+  parent.value = editor.parentId && topCategories().some((category) => category.id === editor.parentId) ? editor.parentId : "";
+  const error = h("p", { class: "fine-print", role: "alert" }, "");
+  const form = h("form", {
+    id: "category-form", class: "tool-form",
+    onsubmit: (event) => {
+      event.preventDefault();
+      error.textContent = "";
+      const label = name.value.trim();
+      if (!label) { error.textContent = "给分类起个名字。"; return; }
+      const parentId = parent.value;
+      if (parentId && !topCategories().some((category) => category.id === parentId)) {
+        error.textContent = "上级分类不存在，请重新选择。";
+        return;
+      }
+      if (excluded.has(parentId)) { error.textContent = "不能把自己或子分类设为上级。"; return; }
+      if (editor.id && !editor.parentId && childCategories(editor.id).length && parentId) {
+        error.textContent = "已有二级分类的分类不能再放到其他分类下。";
+        return;
+      }
+      const next = structuredClone(state);
+      const categories = next.categories || defaultState().categories;
+      if (editor.id) {
+        const index = categories.findIndex((category) => category.id === editor.id);
+        if (index >= 0) categories[index] = { ...categories[index], name: label, parentId };
+        else categories.push({ id: editor.id, name: label, parentId });
+      } else {
+        const id = crypto.randomUUID();
+        categories.push({ id, name: label, parentId });
+        session.categoryFilter = id;
+      }
+      next.categories = categories;
+      if (!persist(next)) return;
+      session.editor = null;
+      session.section = "tools";
+      session.view = "browse";
+      render();
+    },
+  },
+    h("label", { class: "field", htmlFor: "category-name" }, h("span", {}, "分类名称"), name),
+    h("label", { class: "field", htmlFor: "category-parent" }, h("span", {}, "层级"), parent),
+    error);
+  return h("div", { class: "app" },
+    sidebar({ title: editor.id ? "修改分类" : "新增分类", actions: categoryEditorActions() }),
+    chrome({ title: h("h1", { class: "brand" }, editor.id ? "修改分类" : "新增分类"), actions: categoryEditorActions() }),
+    h("main", { class: "stage", id: "content" }, notice(), form),
+    bottomTabs());
+}
+
 function renderEditor() {
   const editor = session.editor;
   const creating = !editor.id;
@@ -901,18 +1491,8 @@ function renderEditor() {
     ? (creating ? "写一段文字" : "改这段文字")
     : (creating ? "贴一个网页" : "改这个网页");
   return h("div", { class: "app" },
-    chrome({
-      title: h("h1", { class: "brand" }, heading),
-      actions: [
-        h("button", { type: "button", class: "btn btn-small", onclick: () => confirmLeave(goBrowse) }, "取消"),
-        h("button", {
-          type: "submit",
-          class: "btn btn-primary btn-small",
-          form: "editor-form",
-          "data-save": "true",
-        }, "保存"),
-      ],
-    }),
+    sidebar({ title: heading, actions: editorActions() }),
+    chrome({ title: h("h1", { class: "brand" }, heading), actions: editorActions() }),
     h("main", { class: "stage", id: "content" },
       notice(),
       editor.error ? h("div", { class: "banner", role: "alert" }, h("p", {}, editor.error)) : null,
@@ -1074,7 +1654,7 @@ function renderSettings() {
   const hint = h("p", { class: "fine-print", id: "period-hint" }, periodHint(draft));
   const error = h("p", { class: "fine-print", id: "period-error" });
   const inputs = {};
-  for (const tab of TABS) {
+  for (const tab of TABS.filter((item) => !item.special)) {
     inputs[tab.id] = h("input", { type: "time", id: `start-${tab.id}`, value: draft[tab.id], required: "required" });
     inputs[tab.id].addEventListener("input", () => {
       draft[tab.id] = clockValue(inputs[tab.id].value);
@@ -1089,10 +1669,8 @@ function renderSettings() {
     if (!persist(next)) render();
   });
   return h("div", { class: "app" },
-    chrome({
-      title: h("h1", { class: "brand" }, "设置"),
-      actions: [h("button", { type: "button", class: "btn btn-primary btn-small", onclick: () => confirmLeave(goBrowse) }, "完成")],
-    }),
+    sidebar({ title: "设置", actions: settingsActions() }),
+    chrome({ title: h("h1", { class: "brand" }, "设置"), actions: settingsActions() }),
     h("main", { class: "stage", id: "content" },
       notice(),
       h("section", { class: "panel" },
@@ -1130,7 +1708,7 @@ function renderSettings() {
             hint.textContent = "时段已留下。下次打开会按新的分法进入。";
           },
         },
-        ...TABS.map((tab) => h("label", { class: "field", htmlFor: `start-${tab.id}` }, h("span", {}, `${tab.label}的开始`), inputs[tab.id])),
+        ...TABS.filter((item) => !item.special).map((tab) => h("label", { class: "field", htmlFor: `start-${tab.id}` }, h("span", {}, `${tab.label}的开始`), inputs[tab.id])),
         h("p", { class: "fine-print" }, "每一段从自己的开始时间，接到下一段。"),
         hint,
         error,
@@ -1167,7 +1745,96 @@ function renderSettings() {
             tone: "danger",
             onConfirm: clearAll,
           }),
-        }, "清除本机数据"))));
+        }, "清除本机数据")),
+      ...accountPanel()));
+}
+
+function accountPanel() {
+  const name = session.user?.username || "";
+  const oldPass = h("input", { type: "password", id: "pw-old", autocomplete: "current-password", required: "required" });
+  const newPass = h("input", { type: "password", id: "pw-new", autocomplete: "new-password", required: "required" });
+  const pwHint = h("p", { class: "fine-print" }, "");
+  const panels = [
+    h("section", { class: "panel" },
+      h("h2", { class: "panel-title" }, "账号"),
+      h("p", { class: "fine-print" }, `当前登录：${name}`),
+      h("form", {
+        class: "account-form",
+        onsubmit: async (event) => {
+          event.preventDefault();
+          pwHint.textContent = "";
+          try {
+            await api.changePassword(oldPass.value, newPass.value);
+            oldPass.value = "";
+            newPass.value = "";
+            pwHint.textContent = "密码已更新。";
+          } catch (error) { pwHint.textContent = error.message; }
+        },
+      },
+        h("label", { class: "field", htmlFor: "pw-old" }, h("span", {}, "原密码"), oldPass),
+        h("label", { class: "field", htmlFor: "pw-new" }, h("span", {}, "新密码（至少 6 位）"), newPass),
+        h("button", { type: "submit", class: "btn" }, "修改密码")),
+      pwHint,
+      h("button", { type: "button", class: "btn btn-danger", onclick: handleLogout }, "退出登录")),
+  ];
+  if (session.user?.isAdmin) {
+    const newName = h("input", { type: "text", id: "new-user-name", autocomplete: "off", required: "required" });
+    const newPassword = h("input", { type: "password", id: "new-user-pass", autocomplete: "new-password", required: "required" });
+    const addHint = h("p", { class: "fine-print" }, "");
+    const rows = session.users === null
+      ? h("p", { class: "fine-print" }, "正在读取账号…")
+      : h("ul", { class: "rows" }, session.users.map((user) => h("li", { class: "block-row" },
+          h("span", {}, `${user.username}${user.isAdmin ? "（管理员）" : ""}`),
+          h("div", { class: "row-actions" },
+            h("button", {
+              type: "button", class: "btn btn-small",
+              onclick: async () => {
+                const password = window.prompt(`给 ${user.username} 设置新密码（至少 6 位）`);
+                if (!password) return;
+                try {
+                  await api.resetPassword(user.id, password);
+                  session.users = (await api.users()).users;
+                  render();
+                } catch (error) { session.notice = error.message; render(); }
+              },
+            }, "重置密码"),
+            user.username === name ? null : h("button", {
+              type: "button", class: "btn btn-small btn-danger",
+              onclick: () => openDialog({
+                message: `确定删除账号 ${user.username}？这个账号的设置也会一起删除。`,
+                confirmLabel: "删除", cancelLabel: "取消", tone: "danger",
+                onConfirm: async () => {
+                  try {
+                    await api.deleteUser(user.id);
+                    session.users = (await api.users()).users;
+                  } catch (error) { session.notice = error.message; }
+                  render();
+                },
+              }),
+            }, "删除")))));
+    panels.push(h("section", { class: "panel" },
+      h("h2", { class: "panel-title" }, "账号管理"),
+      rows,
+      h("form", {
+        class: "account-form",
+        onsubmit: async (event) => {
+          event.preventDefault();
+          addHint.textContent = "";
+          try {
+            await api.addUser(newName.value.trim(), newPassword.value, false);
+            newName.value = "";
+            newPassword.value = "";
+            session.users = (await api.users()).users;
+            render();
+          } catch (error) { addHint.textContent = error.message; }
+        },
+      },
+        h("label", { class: "field", htmlFor: "new-user-name" }, h("span", {}, "新账号"), newName),
+        h("label", { class: "field", htmlFor: "new-user-pass" }, h("span", {}, "密码（至少 6 位）"), newPassword),
+        h("button", { type: "submit", class: "btn" }, "添加账号")),
+      addHint));
+  }
+  return panels;
 }
 
 function clockValue(value) {
@@ -1206,6 +1873,7 @@ function importBackup(file) {
           return;
         }
         session.unreadable = false;
+        session.section = state.lastSection === "tools" ? "tools" : "reflect";
         session.tab = state.openByTime ? tabForTime(state.periods, new Date()) : state.lastTab;
         session.view = state.seenCover ? "browse" : "cover";
         session.editor = null;
@@ -1264,19 +1932,26 @@ function focusSelectedTab() {
 function render() {
   clearEmbedTimers();
   document.body.dataset.period = session.tab;
+  document.body.dataset.section = session.section;
   const single = session.view === "browse" && isSingleFit() && window.innerWidth < 1024;
   document.body.classList.toggle("single-fit", single);
-  document.body.classList.toggle("has-tabs", session.view === "browse" || session.view === "organize");
+  document.body.classList.toggle("has-tabs", session.section === "reflect" && (session.view === "browse" || session.view === "organize"));
   document.body.classList.toggle("has-canvas", (session.view === "browse" || session.view === "organize") && browseWide() && window.innerWidth >= 1024);
   document.body.classList.toggle("is-layout", session.view === "organize" && browseWide() && window.innerWidth >= 1024);
   liveLayout.frames = {};
-  const view = session.view === "cover"
-    ? renderCover()
+  const view = session.view === "login"
+    ? renderLogin()
+    : session.view === "cover"
+      ? renderCover()
     : session.view === "organize"
       ? renderOrganize()
-      : session.view === "edit"
-        ? renderEditor()
-        : session.view === "settings"
+        : session.view === "edit"
+          ? renderEditor()
+          : session.view === "tool-editor"
+            ? renderToolEditor()
+            : session.view === "category-editor"
+              ? renderCategoryEditor()
+              : session.view === "settings"
           ? renderSettings()
           : renderBrowse();
   const showDecor = session.view === "cover" || session.view === "browse";
@@ -1287,7 +1962,7 @@ function render() {
   root.replaceChildren(...(dialog ? [shell, dialog] : [shell]));
   syncLayoutSheet();
   if (session.view === "edit" && session.editor?.kind === "embed") updateEmbedPreview();
-  const viewKey = `${session.view}:${session.tab}:${session.editor?.kind || ""}:${session.editor?.id || ""}:${session.editor?.preview ? 1 : 0}`;
+  const viewKey = `${session.view}:${session.section}:${session.tab}:${session.editor?.kind || ""}:${session.editor?.id || ""}:${session.editor?.preview ? 1 : 0}`;
   if (viewKey !== session.lastViewKey) {
     session.lastViewKey = viewKey;
     window.scrollTo(0, 0);
@@ -1317,20 +1992,7 @@ function trapTab(event) {
   }
 }
 
-function boot() {
-  const loaded = store.load();
-  state = loaded.state;
-  session.unreadable = loaded.unreadable;
-  session.tab = state.openByTime ? tabForTime(state.periods, new Date()) : state.lastTab;
-  if (loaded.unreadable) {
-    session.notice = "这份本机记录认不出来，原来的内容还留着。可以在设置里清除后重新开始。";
-    session.view = "browse";
-  } else if (loaded.storageBlocked) {
-    session.notice = "浏览器禁止了本站存储，写下的内容留不住。";
-    session.view = "browse";
-  } else {
-    session.view = state.seenCover ? "browse" : "cover";
-  }
+function bindGlobalEvents() {
   document.addEventListener("keydown", (event) => {
     if (session.dialog) {
       if (event.key === "Escape") {
@@ -1342,13 +2004,22 @@ function boot() {
     const inTabs = event.target?.closest?.("[role=tablist]");
     if (inTabs && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
       event.preventDefault();
-      const ids = TABS.map((tab) => tab.id);
+      const ids = TABS.filter((tab) => !tab.special).map((tab) => tab.id);
       const index = ids.indexOf(session.tab);
       const next = event.key === "ArrowRight" ? (index + 1) % ids.length : (index + ids.length - 1) % ids.length;
       switchTab(ids[next]);
     }
   });
   window.addEventListener("beforeunload", (event) => {
+    if (session.user) {
+      fetch("/DailyReflect/api/state", {
+        method: "PUT",
+        keepalive: true,
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ state }),
+      }).catch(() => {});
+    }
     if (!isDirty()) return;
     event.preventDefault();
     event.returnValue = "";
@@ -1358,6 +2029,18 @@ function boot() {
   };
   window.addEventListener("online", refreshEmbeds);
   window.addEventListener("offline", refreshEmbeds);
+}
+
+async function boot() {
+  bindGlobalEvents();
+  let me = null;
+  try { me = await api.me(); } catch { /* 网络异常按未登录处理 */ }
+  if (me) {
+    await applySession(me.user);
+  } else {
+    session.user = null;
+    session.view = "login";
+  }
   render();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
