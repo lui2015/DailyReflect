@@ -49,6 +49,10 @@ let state = defaultState();
 let embedTimers = [];
 let saveTimer = null;
 
+function savedSection() {
+  return state.lastSection === "tools" || state.lastSection === "experience" ? state.lastSection : "reflect";
+}
+
 function h(tag, props, ...kids) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props || {})) {
@@ -313,7 +317,7 @@ async function applySession(user) {
   } catch {
     session.notice = "没能连上服务器，暂时使用本机记录。";
   }
-  session.section = state.lastSection === "tools" ? "tools" : "reflect";
+  session.section = savedSection();
   session.tab = state.openByTime ? tabForTime(state.periods, new Date()) : state.lastTab;
   if (loaded.unreadable) {
     session.notice = "这份本机记录认不出来，原来的内容还留着。可以在设置里清除后重新开始。";
@@ -849,7 +853,9 @@ function bottomTabs() {
 }
 
 function sectionLabel() {
-  return session.section === "tools" ? "我的工具" : "每日三看";
+  if (session.section === "tools") return "我的工具";
+  if (session.section === "experience") return "经验沉淀";
+  return "每日三看";
 }
 
 function sectionButton(section, label) {
@@ -880,11 +886,12 @@ function sectionNav(className = "sections sections-side") {
     h("div", { class: "section-group" },
       sectionButton("tools", "我的工具"),
       allToolsButton(side ? "↳ 所有工具" : "所有工具")),
-    sectionButton("reflect", "每日三看"));
+    sectionButton("reflect", "每日三看"),
+    sectionButton("experience", "经验沉淀"));
 }
 
 function switchSection(section, filter = "all") {
-  if (section !== "reflect" && section !== "tools") return;
+  if (!["reflect", "tools", "experience"].includes(section)) return;
   const nextFilter = section === "tools" ? filter : "all";
   if (section === session.section && nextFilter === session.categoryFilter && session.view === "browse") return;
   confirmLeave(() => {
@@ -898,6 +905,10 @@ function switchSection(section, filter = "all") {
     persist(next);
     render();
   });
+}
+
+function embedActions() {
+  return [h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置")];
 }
 
 function sidebar({ title, actions, tabs }) {
@@ -1108,6 +1119,23 @@ function renderAllToolsTab() {
     bottomTabs());
 }
 
+function renderExperience() {
+  const url = "https://www.luliming.xyz/experience/c/pm";
+  return h("div", { class: "app" },
+    sidebar({ actions: embedActions(), tabs: false }),
+    chrome({ actions: embedActions() }),
+    h("main", { class: "stage stage-all-tools", id: "content", tabindex: "-1" },
+      h("div", { class: "all-tools-frame" },
+        h("iframe", {
+          src: url,
+          title: "经验沉淀",
+          loading: "lazy",
+          allow: "fullscreen",
+          referrerpolicy: "no-referrer",
+        }))),
+    bottomTabs());
+}
+
 function renderTools() {
   if (session.categoryFilter === ALL_TOOLS_TAB) return renderAllToolsTab();
   const tools = toolList();
@@ -1186,6 +1214,7 @@ function toolCard(tool) {
 
 function renderBrowse() {
   if (session.section === "tools") return renderTools();
+  if (session.section === "experience") return renderExperience();
   const meta = tabMeta(session.tab);
   const blocks = visibleBlocks();
   const wide = browseWide();
@@ -2091,7 +2120,7 @@ function importBackup(file) {
           return;
         }
         session.unreadable = false;
-        session.section = state.lastSection === "tools" ? "tools" : "reflect";
+        session.section = savedSection();
         session.tab = state.openByTime ? tabForTime(state.periods, new Date()) : state.lastTab;
         session.view = state.seenCover ? "browse" : "cover";
         session.editor = null;
@@ -2183,8 +2212,8 @@ function render() {
           : session.view === "settings"
             ? renderSettings()
             : renderBrowse();
-  const allToolsActive = session.section === "tools" && session.categoryFilter === ALL_TOOLS_TAB;
-  const showDecor = session.view === "cover" || (session.view === "browse" && !allToolsActive);
+  const embedActive = (session.section === "tools" && session.categoryFilter === ALL_TOOLS_TAB) || session.section === "experience";
+  const showDecor = session.view === "cover" || (session.view === "browse" && !embedActive);
   const shell = h("div", {}, view, ...(showDecor ? decoration() : []));
   if (session.dialog) shell.inert = true;
   const root = document.getElementById("app");
