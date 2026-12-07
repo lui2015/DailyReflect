@@ -883,11 +883,17 @@ function allToolsButton(label) {
 
 function sectionNav(className = "sections sections-side") {
   const side = className.includes("sections-side");
+  const showSideTabs = side && session.section === "reflect" && ["browse", "organize"].includes(session.view);
+  const reflectEntry = showSideTabs
+    ? h("div", { class: "section-group section-group-reflect" },
+        sectionButton("reflect", "每日三看"),
+        h("div", { class: "section-subtabs" }, tabList("tabs tabs-side side-tabs")))
+    : sectionButton("reflect", "每日三看");
   return h("nav", { class: className, "aria-label": "主导航" },
     h("div", { class: "section-group" },
       sectionButton("tools", "我的工具"),
       allToolsButton(side ? "↳ 所有工具" : "所有工具")),
-    sectionButton("reflect", "每日三看"),
+    reflectEntry,
     sectionButton("experience", "经验沉淀"),
     sectionButton("blog", "我的博客"));
 }
@@ -913,11 +919,10 @@ function embedActions() {
   return [h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置")];
 }
 
-function sidebar({ title, actions, tabs }) {
+function sidebar({ title, actions }) {
   return h("aside", { class: "sidebar" },
     sectionNav(),
     title ? h("p", { class: "side-title" }, title) : null,
-    tabs ? tabList("tabs tabs-side side-tabs") : null,
     h("div", { class: "side-actions" }, actions));
 }
 

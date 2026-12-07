@@ -188,6 +188,16 @@ body.single-fit .stage {
 
 .sections-side .section-group { flex-direction: column; }
 
+.section-subtabs {
+  display: grid;
+  gap: 8px;
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+
+.section-subtabs .side-tabs { margin: 0; padding: 0; border: 0; }
+
 .sections-top { display: none; }
 
 .section-btn {
@@ -685,6 +695,7 @@ textarea { min-height: 180px; resize: vertical; line-height: 1.7; }
     background: var(--paper);
     border-right: 1px solid var(--line);
     z-index: 7;
+    overflow-y: auto;
   }
   .side-head { display: grid; gap: 4px; }
   .side-title { margin: 0; font-family: var(--display); font-size: 14px; color: var(--muted); }
