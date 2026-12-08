@@ -947,7 +947,7 @@ function sectionNav(className = "sections sections-side") {
     if (item.id === "tools" && side) {
       return h("div", { class: "section-group section-group-tools" },
         sectionButton(item),
-        allToolsButton("所有工具"));
+        ...(session.section === "tools" ? [allToolsButton("所有工具")] : []));
     }
     if (item.id === "reflect" && side && session.section === "reflect" && ["browse", "organize"].includes(session.view)) {
       return h("div", { class: "section-group section-group-reflect" },
@@ -976,8 +976,11 @@ function switchSection(section, filter = "all") {
   });
 }
 
-function embedActions() {
-  return [h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置")];
+function embedActions(url) {
+  return [
+    ...(url ? [openLink(url)] : []),
+    h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置"),
+  ];
 }
 
 function sidebar({ title, actions }) {
@@ -1179,9 +1182,10 @@ function categoryTabs(tools, filterCategories) {
 }
 
 function renderEmbedPage(url, title, makeActions = embedActions) {
+  const actions = () => makeActions(url);
   return h("div", { class: "app" },
-    sidebar({ actions: makeActions(), tabs: false }),
-    chrome({ actions: makeActions() }),
+    sidebar({ actions: actions(), tabs: false }),
+    chrome({ actions: actions() }),
     h("main", { class: "stage stage-all-tools", id: "content", tabindex: "-1" },
       h("div", { class: "all-tools-frame" },
         h("iframe", {
