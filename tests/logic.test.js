@@ -108,6 +108,28 @@ test("legacy reflect label migrates to the new product name", () => {
   assert.equal(parsed.state.navItems[0].label, "每日三省");
 });
 
+test("builtin nav items can link to a URL and deleted entries stay deleted", () => {
+  const parsed = parseStored(JSON.stringify({
+    ...defaultState(),
+    lastSection: "blog",
+    navItems: [
+      { id: "blog", label: "我的博客", url: "docs.qq.com/sheet/demo", hidden: false },
+      { id: "reflect", label: "每日三省", hidden: false },
+    ],
+  }));
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.state.navItems.map((item) => item.id), ["blog", "reflect"]);
+  assert.equal(parsed.state.navItems[0].type, "embed");
+  assert.equal(parsed.state.navItems[0].url, "https://docs.qq.com/sheet/demo");
+  assert.equal(parsed.state.navItems[1].url, undefined);
+
+  const deleted = parseStored(JSON.stringify({
+    ...defaultState(),
+    navItems: [{ id: "tools", label: "我的工具", hidden: false }],
+  }));
+  assert.deepEqual(deleted.state.navItems.map((item) => item.id), ["tools"]);
+});
+
 test("custom periods stay in morning, noon, evening order around midnight", () => {
   const periods = {
     morning: { start: "22:00" },

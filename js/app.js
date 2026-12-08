@@ -550,6 +550,21 @@ function openLink(url) {
   return h("a", { class: "btn btn-small", href: url, target: "_blank", rel: "noopener noreferrer" }, "新标签打开");
 }
 
+function isTencentDocsUrl(url) {
+  try {
+    return new URL(url, window.location.href).hostname === "docs.qq.com";
+  } catch {
+    return false;
+  }
+}
+
+function embedLoginHint(url) {
+  if (!isTencentDocsUrl(url)) return null;
+  return h("div", { class: "embed-login-hint" },
+    h("p", {}, "腾讯文档扫码登录在嵌入页里容易失败，请在新标签登录查看。"),
+    openLink(url));
+}
+
 function fallback(url, message) {
   return h("div", { class: "embed-fallback" }, h("p", {}, message), openLink(url));
 }
@@ -949,12 +964,12 @@ function allToolsButton(label) {
 function sectionNav(className = "sections sections-side") {
   const side = className.includes("sections-side");
   const entries = visibleNavItems().map((item) => {
-    if (item.id === "tools" && side) {
+    if (item.id === "tools" && side && !item.url) {
       return h("div", { class: "section-group section-group-tools" },
         sectionButton(item),
         ...(session.section === "tools" ? [allToolsButton("所有工具")] : []));
     }
-    if (item.id === "reflect" && side && session.section === "reflect" && ["browse", "organize"].includes(session.view)) {
+    if (item.id === "reflect" && side && !item.url && session.section === "reflect" && ["browse", "organize"].includes(session.view)) {
       return h("div", { class: "section-group section-group-reflect" },
         sectionButton(item),
         h("div", { class: "section-subtabs side-periods" }, tabList("tabs tabs-side side-tabs")));
@@ -1178,11 +1193,13 @@ function categoryTabs(tools, filterCategories) {
 }
 
 function renderEmbedPage(url, title, makeActions = embedActions) {
+  const loginHint = embedLoginHint(url);
   return h("div", { class: "app" },
     sidebar({ actions: makeActions(), tabs: false }),
     chrome({ actions: makeActions() }),
     h("main", { class: "stage stage-all-tools", id: "content", tabindex: "-1" },
-      h("div", { class: "all-tools-frame" },
+      h("div", { class: `all-tools-frame${loginHint ? " has-login-hint" : ""}` },
+        loginHint,
         h("iframe", {
           src: url,
           title,
@@ -1308,10 +1325,10 @@ function toolCard(tool) {
 }
 
 function renderBrowse() {
-  if (session.section === "tools") return renderTools();
   const custom = findNavItem(session.section);
   if (custom?.type === "cards" && custom.cards?.length) return renderCardsPage(custom);
   if (custom?.url) return renderEmbedPage(custom.url, custom.label);
+  if (session.section === "tools") return renderTools();
   if (session.section === "experience") return renderExperience();
   if (session.section === "blog") return renderBlog();
   if (session.section === "goals") return renderGoals();
@@ -2014,14 +2031,17 @@ function toggleNavItem(id) {
 }
 
 function confirmDeleteNav(item) {
-  if (!item || isBuiltinNav(item.id)) return;
+  if (!item) return;
   if (!item.hidden && visibleNavItems().length === 1) {
     session.notice = "至少保留一个导航。";
     render();
     return;
   }
+  const message = isBuiltinNav(item.id)
+    ? `删除导航「${item.label}」？内置页面内容不会删除，只是不再显示这个入口；可以用“恢复默认”找回。`
+    : `删除导航「${item.label}」？页面内容不会删除，只是不再显示这个入口。`;
   openDialog({
-    message: `删除导航「${item.label}」？页面内容不会删除，只是不再显示这个入口。`,
+    message,
     confirmLabel: "删除",
     cancelLabel: "取消",
     tone: "danger",
@@ -2030,7 +2050,8 @@ function confirmDeleteNav(item) {
 }
 
 function openNavEditor(item = null) {
-  const custom = !item || !isBuiltinNav(item.id);
+  const builtin = !!item && isBuiltinNav(item.id);
+  const custom = !builtin;
   const labelInput = h("input", { type: "text", maxlength: "16", required: "required", value: item?.label || "" });
   const hint = h("p", { class: "fine-print" }, "");
 
@@ -2041,7 +2062,10 @@ function openNavEditor(item = null) {
 
   const urlInput = h("input", { type: "url", value: item?.url || "", placeholder: "https://example.com" });
   const embedFields = h("div", { class: "nav-type-fields" },
-    h("label", { class: "field" }, h("span", {}, "网页地址"), urlInput));
+    h("label", { class: "field" }, h("span", {}, "网页地址"), urlInput),
+    builtin
+      ? h("p", { class: "fine-print" }, "留空则继续使用原来的内置页面。")
+      : h("p", { class: "fine-print" }, "填写要整页嵌入的网址。"));
 
   const cardList = h("div", { class: "nav-card-list" });
   const addCardRow = (card = {}) => {
@@ -2136,6 +2160,14 @@ function openNavEditor(item = null) {
           data.type = "embed";
           data.url = result.url;
         }
+      } else if (builtin && urlInput.value.trim()) {
+        const result = normalizeUrl(urlInput.value);
+        if (!result.ok) {
+          hint.textContent = result.message;
+          return;
+        }
+        data.type = "embed";
+        data.url = result.url;
       }
       const normalized = normalizeNavItem(data);
       if (!normalized) {
@@ -2155,7 +2187,7 @@ function openNavEditor(item = null) {
   },
     h("label", { class: "field" }, h("span", {}, "导航名称"), labelInput),
     custom ? h("label", { class: "field" }, h("span", {}, "类型"), typeSelect) : null,
-    custom ? embedFields : null,
+    embedFields,
     custom ? cardsFields : null,
     hint);
   openFormDialog({ title: item ? "编辑导航" : "添加导航", form, confirmLabel: "保存" });
@@ -2163,7 +2195,7 @@ function openNavEditor(item = null) {
 
 function resetNavItems() {
   openDialog({
-    message: "恢复默认导航？自定义网页入口会移除，名称和顺序会回到初始状态。",
+    message: "恢复默认导航？自定义入口、网址修改和顺序都会回到初始状态。",
     confirmLabel: "恢复",
     cancelLabel: "取消",
     tone: "danger",
@@ -2188,25 +2220,24 @@ function navPanel() {
   const items = navItems();
   const rows = h("ul", { class: "rows nav-rows" }, items.map((item, index) => {
     const builtin = isBuiltinNav(item.id);
+    const meta = item.type === "cards"
+      ? `${item.cards?.length || 0} 张网页卡片`
+      : item.url ? clampText(item.url, 42) : builtin ? "内置分区" : "";
     return h("li", { class: `manage-row nav-row${item.hidden ? " is-hidden" : ""}` },
       h("span", { class: "manage-row-mark", "aria-hidden": "true" }, builtin ? "◆" : "↗"),
       h("div", { class: "manage-row-main" },
         h("span", { class: "manage-row-name" }, item.label),
-        h("span", { class: "manage-row-meta" }, builtin
-          ? "内置分区"
-          : item.type === "cards" ? `${item.cards?.length || 0} 张网页卡片` : clampText(item.url || "", 42))),
+        h("span", { class: "manage-row-meta" }, meta)),
       h("div", { class: "row-actions nav-actions" },
         h("button", { type: "button", class: "btn btn-small", disabled: index === 0, onclick: () => moveNavItem(item.id, -1) }, "↑"),
         h("button", { type: "button", class: "btn btn-small", disabled: index === items.length - 1, onclick: () => moveNavItem(item.id, 1) }, "↓"),
         h("button", { type: "button", class: "btn btn-small", onclick: () => openNavEditor(item) }, "编辑"),
         h("button", { type: "button", class: "btn btn-small", onclick: () => toggleNavItem(item.id) }, item.hidden ? "显示" : "隐藏"),
-        builtin
-          ? null
-          : h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteNav(item) }, "删除")));
+        h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteNav(item) }, "删除")));
   }));
   return h("section", { class: "panel" },
     h("h2", { class: "panel-title" }, "左侧导航"),
-    h("p", { class: "fine-print" }, "可以改名、调整顺序、隐藏或添加自定义入口。内嵌网页会整页打开；网页卡片墙会把多个网页并排展示。"),
+    h("p", { class: "fine-print" }, "每一项都可以改名、设置网址、调整顺序、隐藏或删除。内置分区留空网址时使用原页面；网页卡片墙会把多个网页并排展示。"),
     rows,
     h("div", { class: "choice-row" },
       h("button", { type: "button", class: "btn", onclick: () => openNavEditor() }, "添加导航"),

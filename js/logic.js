@@ -87,8 +87,11 @@ export function normalizeNavItem(value) {
   const label = typeof value.label === "string" ? value.label.trim().slice(0, 16) : "";
   if (!id || !label) return null;
   const hidden = value.hidden === true;
+  const rawUrl = typeof value.url === "string" ? value.url.trim() : "";
+  const urlResult = rawUrl ? normalizeUrl(rawUrl) : null;
   if (BUILTIN_SECTIONS.some((item) => item.id === id)) {
     const migrated = id === "reflect" && label === LEGACY_REFLECT_LABEL ? "每日三省" : label;
+    if (urlResult?.ok) return { id, label: migrated, hidden, type: "embed", url: urlResult.url };
     return { id, label: migrated, hidden };
   }
   if (value.type === "cards") {
@@ -104,8 +107,7 @@ export function normalizeNavItem(value) {
 }
 
 export function normalizeNavItems(value) {
-  const defaults = defaultState().navItems;
-  if (!Array.isArray(value)) return defaults;
+  if (!Array.isArray(value)) return defaultState().navItems;
   const result = [];
   const seen = new Set();
   for (const entry of value.slice(0, 30)) {
@@ -113,9 +115,6 @@ export function normalizeNavItems(value) {
     if (!item || seen.has(item.id)) continue;
     seen.add(item.id);
     result.push(item);
-  }
-  for (const item of defaults) {
-    if (!seen.has(item.id)) result.push(item);
   }
   return result;
 }
