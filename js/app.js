@@ -888,12 +888,12 @@ function sectionNav(className = "sections sections-side") {
   const reflectEntry = showSideTabs
     ? h("div", { class: "section-group section-group-reflect" },
         sectionButton("reflect", "每日三看"),
-        h("div", { class: "section-subtabs" }, tabList("tabs tabs-side side-tabs")))
+        h("div", { class: "section-subtabs side-periods" }, tabList("tabs tabs-side side-tabs")))
     : sectionButton("reflect", "每日三看");
   return h("nav", { class: className, "aria-label": "主导航" },
-    h("div", { class: "section-group" },
+    h("div", { class: "section-group section-group-tools" },
       sectionButton("tools", "我的工具"),
-      allToolsButton(side ? "↳ 所有工具" : "所有工具")),
+      allToolsButton("所有工具")),
     reflectEntry,
     sectionButton("experience", "经验沉淀"),
     sectionButton("blog", "我的博客"),
@@ -923,6 +923,11 @@ function embedActions() {
 
 function sidebar({ title, actions }) {
   return h("aside", { class: "sidebar" },
+    h("div", { class: "side-brand" },
+      h("span", { class: "side-brand-mark", "aria-hidden": "true" }, "◈"),
+      h("span", { class: "side-brand-copy" },
+        h("strong", {}, "每日三看"),
+        h("small", {}, "DAILY REFLECT"))),
     sectionNav(),
     title ? h("p", { class: "side-title" }, title) : null,
     h("div", { class: "side-actions" }, actions));
