@@ -1,4 +1,4 @@
-const CACHE = "daily-reflect-v5";
+const CACHE = "daily-reflect-v6";
 const FILES = [
   "./",
   "./index.html",

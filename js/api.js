@@ -26,7 +26,7 @@ export const api = {
   login: (username, password) => request("/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   logout: () => request("/logout", { method: "POST" }),
   getState: () => request("/state"),
-  saveState: (state) => request("/state", { method: "PUT", body: JSON.stringify({ state }) }),
+  saveState: (state, baseVersion = null) => request("/state", { method: "PUT", body: JSON.stringify({ state, baseVersion }) }),
   uploadHtml: (data, filename) => request("/tools/upload", {
     method: "POST", body: JSON.stringify({ data, filename }),
   }),

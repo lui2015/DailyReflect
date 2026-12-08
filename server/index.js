@@ -152,12 +152,12 @@ app.get("/api/me", (req, res) => {
 });
 
 app.get("/api/state", requireAuth, (req, res) => {
-  const row = db.prepare("SELECT state_json FROM user_state WHERE user_id = ?").get(req.user.id);
+  const row = db.prepare("SELECT state_json, updated_at FROM user_state WHERE user_id = ?").get(req.user.id);
   let state = null;
   if (row) {
     try { state = JSON.parse(row.state_json); } catch { state = null; }
   }
-  res.json({ ok: true, state });
+  res.json({ ok: true, state, version: row?.updated_at || null });
 });
 
 app.put("/api/state", requireAuth, (req, res) => {
@@ -165,11 +165,23 @@ app.put("/api/state", requireAuth, (req, res) => {
   if (!state || typeof state !== "object" || Array.isArray(state) || !state.periods || !state.tabs) {
     return fail(res, 400, "设置格式不对");
   }
+  const current = db.prepare("SELECT updated_at FROM user_state WHERE user_id = ?").get(req.user.id);
+  const currentVersion = current?.updated_at || null;
+  const baseVersion = req.body?.baseVersion ?? null;
+  if (baseVersion !== currentVersion) {
+    return res.status(409).json({
+      ok: false,
+      code: "stale",
+      error: "服务器上有更新的设置，请刷新后再修改。",
+      version: currentVersion,
+    });
+  }
+  const version = new Date().toISOString();
   db.prepare(`
     INSERT INTO user_state (user_id, state_json, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at
-  `).run(req.user.id, JSON.stringify(state), new Date().toISOString());
-  res.json({ ok: true });
+  `).run(req.user.id, JSON.stringify(state), version);
+  res.json({ ok: true, version });
 });
 
 app.post("/api/tools/upload", requireAuth, (req, res) => {
