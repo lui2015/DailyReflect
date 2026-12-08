@@ -8,10 +8,11 @@ export const TABS = [
 const TAB_IDS = TABS.filter((tab) => !tab.special).map((tab) => tab.id);
 const HEIGHTS = ["fit", "half", "tall"];
 const NAV_CARD_MAX = 12;
+const LEGACY_REFLECT_LABEL = "\u6bcf\u65e5\u4e09\u770b";
 
 export const BUILTIN_SECTIONS = [
   { id: "tools", label: "我的工具" },
-  { id: "reflect", label: "每日三看" },
+  { id: "reflect", label: "每日三省" },
   { id: "experience", label: "经验沉淀" },
   { id: "blog", label: "我的博客" },
   { id: "goals", label: "目标管理" },
@@ -86,7 +87,10 @@ export function normalizeNavItem(value) {
   const label = typeof value.label === "string" ? value.label.trim().slice(0, 16) : "";
   if (!id || !label) return null;
   const hidden = value.hidden === true;
-  if (BUILTIN_SECTIONS.some((item) => item.id === id)) return { id, label, hidden };
+  if (BUILTIN_SECTIONS.some((item) => item.id === id)) {
+    const migrated = id === "reflect" && label === LEGACY_REFLECT_LABEL ? "每日三省" : label;
+    return { id, label: migrated, hidden };
+  }
   if (value.type === "cards") {
     const cards = Array.isArray(value.cards)
       ? value.cards.slice(0, NAV_CARD_MAX).map(normalizeNavCard).filter(Boolean)

@@ -921,7 +921,7 @@ function sectionLabel() {
   const item = findNavItem(session.section);
   if (item) return item.label;
   const builtin = BUILTIN_SECTIONS.find((entry) => entry.id === session.section);
-  return builtin ? builtin.label : "每日三看";
+  return builtin ? builtin.label : "每日三省";
 }
 
 function sectionButton(item) {
@@ -981,11 +981,8 @@ function switchSection(section, filter = "all") {
   });
 }
 
-function embedActions(url) {
-  return [
-    ...(url ? [openLink(url)] : []),
-    h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置"),
-  ];
+function embedActions() {
+  return [h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置")];
 }
 
 function sidebar({ title, actions }) {
@@ -1067,7 +1064,7 @@ function renderLogin() {
         }
       },
     },
-      h("p", { class: "login-brand" }, "每日三看"),
+      h("p", { class: "login-brand" }, "每日三省"),
       h("p", { class: "login-lede" }, "一天三次，只看你为自己留下的那一页。"),
       h("label", { class: "field", htmlFor: "login-user" }, h("span", {}, "账号"), username),
       h("label", { class: "field", htmlFor: "login-pass" }, h("span", {}, "密码"), password),
@@ -1079,7 +1076,7 @@ function renderCover() {
   return h("main", { class: "cover", id: "content" },
     h("section", { class: "cover-card" },
       notice(),
-      h("h1", {}, "每日三看"),
+      h("h1", {}, "每日三省"),
       h("p", { class: "lede" }, "一天三次，只看你为自己留下的那一页。"),
       h("div", { class: "samples", "aria-hidden": "true" },
         h("div", { class: "sample sample-morning" }, "早"),
@@ -1181,10 +1178,9 @@ function categoryTabs(tools, filterCategories) {
 }
 
 function renderEmbedPage(url, title, makeActions = embedActions) {
-  const actions = () => makeActions(url);
   return h("div", { class: "app" },
-    sidebar({ actions: actions(), tabs: false }),
-    chrome({ actions: actions() }),
+    sidebar({ actions: makeActions(), tabs: false }),
+    chrome({ actions: makeActions() }),
     h("main", { class: "stage stage-all-tools", id: "content", tabindex: "-1" },
       h("div", { class: "all-tools-frame" },
         h("iframe", {
@@ -2453,7 +2449,7 @@ function clockValue(value) {
 function exportBackup() {
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  const link = h("a", { href: url, download: "每日三看-备份.json" });
+  const link = h("a", { href: url, download: "每日三省-备份.json" });
   document.body.append(link);
   link.click();
   link.remove();

@@ -99,6 +99,15 @@ test("card wall nav items keep ordered cards and reject invalid ones", () => {
   assert.equal(parsed.state.lastSection, "daily-cards");
 });
 
+test("legacy reflect label migrates to the new product name", () => {
+  const parsed = parseStored(JSON.stringify({
+    ...defaultState(),
+    navItems: [{ id: "reflect", label: "\u6bcf\u65e5\u4e09\u770b", hidden: false }],
+  }));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.state.navItems[0].label, "每日三省");
+});
+
 test("custom periods stay in morning, noon, evening order around midnight", () => {
   const periods = {
     morning: { start: "22:00" },
