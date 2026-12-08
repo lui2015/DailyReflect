@@ -195,7 +195,6 @@ body.single-fit .stage {
 
 .sections-side .section-group { flex-direction: column; gap: 6px; }
 
-.sections-side .section-group-tools,
 .sections-side .section-group-reflect {
   position: relative;
   padding-left: 12px;
