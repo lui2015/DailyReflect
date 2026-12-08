@@ -273,6 +273,11 @@ function goBrowse() {
   render();
 }
 
+function goOrganize() {
+  session.view = "organize";
+  render();
+}
+
 function switchTab(id) {
   if (!TABS.some((tab) => !tab.special && tab.id === id)) return;
   const fromTab = Boolean(document.activeElement?.getAttribute?.("data-tab"));
@@ -988,7 +993,7 @@ function sidebar({ title, actions }) {
     h("div", { class: "side-brand" },
       h("span", { class: "side-brand-mark", "aria-hidden": "true" }, "◈"),
       h("span", { class: "side-brand-copy" },
-        h("strong", {}, "每日三看"),
+        h("strong", {}, "每日三省"),
         h("small", {}, "DAILY REFLECT"))),
     sectionNav(),
     title ? h("p", { class: "side-title" }, title) : null,
@@ -996,13 +1001,7 @@ function sidebar({ title, actions }) {
 }
 
 function browseActions() {
-  const canOrganize = session.section === "tools" || session.section === "reflect";
-  return [
-    canOrganize
-      ? h("button", { type: "button", class: "btn btn-small", onclick: () => { session.view = "organize"; render(); } }, session.section === "tools" ? "管理工具" : "整理")
-      : null,
-    h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置"),
-  ];
+  return [h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置")];
 }
 
 function organizeActions() {
@@ -1198,6 +1197,28 @@ function renderEmbedPage(url, title, makeActions = embedActions) {
     bottomTabs());
 }
 
+function renderCardsPage(item) {
+  const actions = () => embedActions();
+  const cards = (item.cards || []).map((card) => {
+    const frame = h("div", { class: "url-card-frame" });
+    const panel = h("article", { class: "url-card", "data-id": card.id },
+      h("div", { class: "url-card-head" },
+        h("h2", { class: "url-card-title" }, card.title),
+        openLink(card.url)),
+      frame);
+    mountFrame(frame, card.url, card.title);
+    return panel;
+  });
+  return h("div", { class: "app" },
+    sidebar({ actions: actions(), tabs: false }),
+    chrome({ wide: true, actions: actions() }),
+    h("main", { class: "stage stage-wide cards-page", id: "content", tabindex: "-1" },
+      notice(),
+      h("h1", { class: "kicker" }, item.label),
+      h("div", { class: "cards-grid" }, cards)),
+    bottomTabs());
+}
+
 function renderAllToolsTab() {
   return renderEmbedPage("https://www.luliming.xyz/tools/", "所有工具");
 }
@@ -1293,6 +1314,7 @@ function toolCard(tool) {
 function renderBrowse() {
   if (session.section === "tools") return renderTools();
   const custom = findNavItem(session.section);
+  if (custom?.type === "cards" && custom.cards?.length) return renderCardsPage(custom);
   if (custom?.url) return renderEmbedPage(custom.url, custom.label);
   if (session.section === "experience") return renderExperience();
   if (session.section === "blog") return renderBlog();
@@ -2012,10 +2034,64 @@ function confirmDeleteNav(item) {
 }
 
 function openNavEditor(item = null) {
-  const labelInput = h("input", { type: "text", maxlength: "16", required: "required", value: item?.label || "" });
-  const urlInput = h("input", { type: "url", value: item?.url || "", placeholder: "https://example.com" });
-  const hint = h("p", { class: "fine-print" }, "");
   const custom = !item || !isBuiltinNav(item.id);
+  const labelInput = h("input", { type: "text", maxlength: "16", required: "required", value: item?.label || "" });
+  const hint = h("p", { class: "fine-print" }, "");
+
+  const typeSelect = h("select", {},
+    h("option", { value: "embed" }, "内嵌网页"),
+    h("option", { value: "cards" }, "网页卡片墙"));
+  typeSelect.value = item?.type === "cards" ? "cards" : "embed";
+
+  const urlInput = h("input", { type: "url", value: item?.url || "", placeholder: "https://example.com" });
+  const embedFields = h("div", { class: "nav-type-fields" },
+    h("label", { class: "field" }, h("span", {}, "网页地址"), urlInput));
+
+  const cardList = h("div", { class: "nav-card-list" });
+  const addCardRow = (card = {}) => {
+    const titleInput = h("input", { type: "text", maxlength: "20", value: card.title || "", placeholder: "每日英语" });
+    const cardUrlInput = h("input", { type: "url", value: card.url || "", placeholder: "https://example.com" });
+    const row = h("div", { class: "nav-card-row", dataset: { id: card.id || `card-${crypto.randomUUID()}` } },
+      h("label", { class: "field" }, h("span", {}, "卡片名称"), titleInput),
+      h("label", { class: "field" }, h("span", {}, "网页地址"), cardUrlInput),
+      h("button", {
+        type: "button",
+        class: "btn btn-small btn-danger",
+        onclick: () => {
+          if (cardList.children.length > 1) row.remove();
+          else {
+            titleInput.value = "";
+            cardUrlInput.value = "";
+          }
+        },
+      }, "删除"));
+    cardList.append(row);
+  };
+  const seedCards = Array.isArray(item?.cards) && item.cards.length ? item.cards : [{}];
+  seedCards.forEach(addCardRow);
+  const cardsFields = h("div", { class: "nav-type-fields" },
+    cardList,
+    h("button", {
+      type: "button",
+      class: "btn btn-small",
+      onclick: () => {
+        if (cardList.children.length >= 12) {
+          hint.textContent = "最多添加 12 张卡片。";
+          return;
+        }
+        hint.textContent = "";
+        addCardRow();
+      },
+    }, "添加卡片"),
+    h("p", { class: "fine-print" }, "每张卡片填一个标题和网址，最多 12 张。"));
+
+  const syncFields = () => {
+    embedFields.hidden = typeSelect.value !== "embed";
+    cardsFields.hidden = typeSelect.value !== "cards";
+  };
+  typeSelect.addEventListener("change", syncFields);
+  syncFields();
+
   const form = h("form", {
     id: "nav-editor-form",
     class: "nav-form",
@@ -2033,12 +2109,37 @@ function openNavEditor(item = null) {
         hidden: item?.hidden || false,
       };
       if (custom) {
-        const result = normalizeUrl(urlInput.value);
-        if (!result.ok) {
-          hint.textContent = result.message;
-          return;
+        if (typeSelect.value === "cards") {
+          const cards = [];
+          for (const row of cardList.children) {
+            const inputs = row.querySelectorAll("input");
+            const title = inputs[0].value.trim();
+            if (!title) {
+              hint.textContent = "请填每张卡片的名称。";
+              return;
+            }
+            const result = normalizeUrl(inputs[1].value);
+            if (!result.ok) {
+              hint.textContent = `卡片「${title}」：${result.message}`;
+              return;
+            }
+            cards.push({ id: row.dataset.id, title, url: result.url });
+          }
+          if (!cards.length) {
+            hint.textContent = "至少添加一张卡片。";
+            return;
+          }
+          data.type = "cards";
+          data.cards = cards;
+        } else {
+          const result = normalizeUrl(urlInput.value);
+          if (!result.ok) {
+            hint.textContent = result.message;
+            return;
+          }
+          data.type = "embed";
+          data.url = result.url;
         }
-        data.url = result.url;
       }
       const normalized = normalizeNavItem(data);
       if (!normalized) {
@@ -2057,7 +2158,9 @@ function openNavEditor(item = null) {
     },
   },
     h("label", { class: "field" }, h("span", {}, "导航名称"), labelInput),
-    custom ? h("label", { class: "field" }, h("span", {}, "网页地址"), urlInput) : null,
+    custom ? h("label", { class: "field" }, h("span", {}, "类型"), typeSelect) : null,
+    custom ? embedFields : null,
+    custom ? cardsFields : null,
     hint);
   openFormDialog({ title: item ? "编辑导航" : "添加导航", form, confirmLabel: "保存" });
 }
@@ -2093,7 +2196,9 @@ function navPanel() {
       h("span", { class: "manage-row-mark", "aria-hidden": "true" }, builtin ? "◆" : "↗"),
       h("div", { class: "manage-row-main" },
         h("span", { class: "manage-row-name" }, item.label),
-        h("span", { class: "manage-row-meta" }, builtin ? "内置分区" : clampText(item.url || "", 42))),
+        h("span", { class: "manage-row-meta" }, builtin
+          ? "内置分区"
+          : item.type === "cards" ? `${item.cards?.length || 0} 张网页卡片` : clampText(item.url || "", 42))),
       h("div", { class: "row-actions nav-actions" },
         h("button", { type: "button", class: "btn btn-small", disabled: index === 0, onclick: () => moveNavItem(item.id, -1) }, "↑"),
         h("button", { type: "button", class: "btn btn-small", disabled: index === items.length - 1, onclick: () => moveNavItem(item.id, 1) }, "↓"),
@@ -2105,7 +2210,7 @@ function navPanel() {
   }));
   return h("section", { class: "panel" },
     h("h2", { class: "panel-title" }, "左侧导航"),
-    h("p", { class: "fine-print" }, "可以改名、调整顺序、隐藏或添加自定义网页入口。自定义的入口会像经验沉淀一样打开。"),
+    h("p", { class: "fine-print" }, "可以改名、调整顺序、隐藏或添加自定义入口。内嵌网页会整页打开；网页卡片墙会把多个网页并排展示。"),
     rows,
     h("div", { class: "choice-row" },
       h("button", { type: "button", class: "btn", onclick: () => openNavEditor() }, "添加导航"),
@@ -2114,6 +2219,7 @@ function navPanel() {
 
 function renderSettings() {
   const draft = session.periodDraft;
+  const canOrganize = session.section === "tools" || session.section === "reflect";
   const hint = h("p", { class: "fine-print", id: "period-hint" }, periodHint(draft));
   const error = h("p", { class: "fine-print", id: "period-error" });
   const themeOption = (id, name, desc) => h("button", {
@@ -2159,6 +2265,18 @@ function renderSettings() {
         h("h2", { class: "panel-title" }, "打开时"),
         h("label", { class: "switch" }, openByTime, "按时间打开"),
         h("p", { class: "fine-print" }, "打开时进入当前时段。关掉后，停在上次看的那一页。")),
+      canOrganize
+        ? h("section", { class: "panel" },
+          h("h2", { class: "panel-title" }, "整理"),
+          h("p", { class: "fine-print" }, session.section === "tools"
+            ? "分类和工具都在这里集中管理。"
+            : "把这一页的文字和网页卡片排成你喜欢的样子。"),
+          h("button", {
+            type: "button",
+            class: "btn",
+            onclick: () => confirmLeave(goOrganize),
+          }, session.section === "tools" ? "管理工具" : "整理这一页"))
+        : null,
       navPanel(),
       h("section", { class: "panel" },
         h("h2", { class: "panel-title" }, "主题"),

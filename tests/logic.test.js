@@ -70,6 +70,35 @@ test("navigation items keep custom entries, hidden flags and order", () => {
   assert.equal(hidden.state.lastSection, "reflect");
 });
 
+test("card wall nav items keep ordered cards and reject invalid ones", () => {
+  const base = defaultState();
+  const parsed = parseStored(JSON.stringify({
+    ...base,
+    lastSection: "daily-cards",
+    navItems: [
+      { id: "tools", label: "工具", hidden: false },
+      {
+        id: "daily-cards",
+        label: "每日卡片",
+        hidden: false,
+        type: "cards",
+        cards: [
+          { id: "english", title: "每日英语", url: "english.example.com" },
+          { id: "invalid", title: "", url: "https://example.com" },
+          { id: "poem", title: "每日诗词", url: "https://poem.example.com" },
+        ],
+      },
+    ],
+  }));
+  assert.equal(parsed.ok, true);
+  const item = parsed.state.navItems.find((entry) => entry.id === "daily-cards");
+  assert.equal(item.type, "cards");
+  assert.equal(item.url, undefined);
+  assert.deepEqual(item.cards.map((card) => card.id), ["english", "poem"]);
+  assert.equal(item.cards[0].url, "https://english.example.com");
+  assert.equal(parsed.state.lastSection, "daily-cards");
+});
+
 test("custom periods stay in morning, noon, evening order around midnight", () => {
   const periods = {
     morning: { start: "22:00" },

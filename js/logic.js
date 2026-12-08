@@ -7,6 +7,7 @@ export const TABS = [
 
 const TAB_IDS = TABS.filter((tab) => !tab.special).map((tab) => tab.id);
 const HEIGHTS = ["fit", "half", "tall"];
+const NAV_CARD_MAX = 12;
 
 export const BUILTIN_SECTIONS = [
   { id: "tools", label: "我的工具" },
@@ -69,6 +70,16 @@ export function normalizeTool(value) {
   return null;
 }
 
+export function normalizeNavCard(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const id = typeof value.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.id) ? value.id : "";
+  const title = typeof value.title === "string" ? value.title.trim().slice(0, 20) : "";
+  if (!id || !title) return null;
+  const url = normalizeUrl(typeof value.url === "string" ? value.url : "");
+  if (!url.ok) return null;
+  return { id, title, url: url.url };
+}
+
 export function normalizeNavItem(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const id = typeof value.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.id) ? value.id : "";
@@ -76,9 +87,16 @@ export function normalizeNavItem(value) {
   if (!id || !label) return null;
   const hidden = value.hidden === true;
   if (BUILTIN_SECTIONS.some((item) => item.id === id)) return { id, label, hidden };
+  if (value.type === "cards") {
+    const cards = Array.isArray(value.cards)
+      ? value.cards.slice(0, NAV_CARD_MAX).map(normalizeNavCard).filter(Boolean)
+      : [];
+    if (!cards.length) return null;
+    return { id, label, hidden, type: "cards", cards };
+  }
   const url = normalizeUrl(typeof value.url === "string" ? value.url : "");
   if (!url.ok) return null;
-  return { id, label, url: url.url, hidden };
+  return { id, label, url: url.url, hidden, type: "embed" };
 }
 
 export function normalizeNavItems(value) {
