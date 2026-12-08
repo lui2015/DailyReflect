@@ -1,4 +1,5 @@
 import {
+  BUILTIN_SECTIONS,
   TABS,
   bodyLines,
   clampText,
@@ -9,6 +10,8 @@ import {
   rotationFrom,
   moveItem,
   normalizeCategory,
+  normalizeNavItem,
+  normalizeNavItems,
   normalizeTool,
   normalizeUrl,
   parseStored,
@@ -51,8 +54,32 @@ let saveTimer = null;
 let pendingRemoteSave = false;
 let stateVersion = null;
 
+function navItems() {
+  return Array.isArray(state.navItems) && state.navItems.length ? state.navItems : defaultState().navItems;
+}
+
+function visibleNavItems() {
+  const shown = navItems().filter((item) => !item.hidden);
+  if (shown.length) return shown;
+  const fallback = navItems().find((item) => item.id === "reflect") || navItems()[0];
+  return fallback ? [fallback] : [];
+}
+
+function findNavItem(id) {
+  return navItems().find((item) => item.id === id) || null;
+}
+
+function isVisibleNav(id) {
+  return visibleNavItems().some((item) => item.id === id);
+}
+
+function isBuiltinNav(id) {
+  return BUILTIN_SECTIONS.some((item) => item.id === id);
+}
+
 function savedSection() {
-  return ["tools", "experience", "blog", "goals"].includes(state.lastSection) ? state.lastSection : "reflect";
+  if (isVisibleNav(state.lastSection)) return state.lastSection;
+  return visibleNavItems()[0]?.id || "reflect";
 }
 
 function h(tag, props, ...kids) {
@@ -882,26 +909,25 @@ function tabList(className) {
 }
 
 function bottomTabs() {
-  return session.section === "reflect" ? tabList("tabs tabs-bottom") : null;
+  return isVisibleNav("reflect") && session.section === "reflect" ? tabList("tabs tabs-bottom") : null;
 }
 
 function sectionLabel() {
-  if (session.section === "tools") return "我的工具";
-  if (session.section === "experience") return "经验沉淀";
-  if (session.section === "blog") return "我的博客";
-  if (session.section === "goals") return "目标管理";
-  return "每日三看";
+  const item = findNavItem(session.section);
+  if (item) return item.label;
+  const builtin = BUILTIN_SECTIONS.find((entry) => entry.id === session.section);
+  return builtin ? builtin.label : "每日三看";
 }
 
-function sectionButton(section, label) {
-  const selected = session.section === section;
+function sectionButton(item) {
+  const selected = session.section === item.id;
   return h("button", {
     type: "button",
     class: "section-btn",
     "aria-current": selected ? "page" : "false",
-    "data-section": section,
-    onclick: () => switchSection(section),
-  }, label);
+    "data-section": item.id,
+    onclick: () => switchSection(item.id),
+  }, item.label);
 }
 
 function allToolsButton(label) {
@@ -917,24 +943,24 @@ function allToolsButton(label) {
 
 function sectionNav(className = "sections sections-side") {
   const side = className.includes("sections-side");
-  const showSideTabs = side && session.section === "reflect" && ["browse", "organize"].includes(session.view);
-  const reflectEntry = showSideTabs
-    ? h("div", { class: "section-group section-group-reflect" },
-        sectionButton("reflect", "每日三看"),
-        h("div", { class: "section-subtabs side-periods" }, tabList("tabs tabs-side side-tabs")))
-    : sectionButton("reflect", "每日三看");
-  return h("nav", { class: className, "aria-label": "主导航" },
-    h("div", { class: "section-group section-group-tools" },
-      sectionButton("tools", "我的工具"),
-      allToolsButton("所有工具")),
-    reflectEntry,
-    sectionButton("experience", "经验沉淀"),
-    sectionButton("blog", "我的博客"),
-    sectionButton("goals", "目标管理"));
+  const entries = visibleNavItems().map((item) => {
+    if (item.id === "tools" && side) {
+      return h("div", { class: "section-group section-group-tools" },
+        sectionButton(item),
+        allToolsButton("所有工具"));
+    }
+    if (item.id === "reflect" && side && session.section === "reflect" && ["browse", "organize"].includes(session.view)) {
+      return h("div", { class: "section-group section-group-reflect" },
+        sectionButton(item),
+        h("div", { class: "section-subtabs side-periods" }, tabList("tabs tabs-side side-tabs")));
+    }
+    return sectionButton(item);
+  });
+  return h("nav", { class: className, "aria-label": "主导航" }, entries);
 }
 
 function switchSection(section, filter = "all") {
-  if (!["reflect", "tools", "experience", "blog", "goals"].includes(section)) return;
+  if (!isVisibleNav(section)) return;
   const nextFilter = section === "tools" ? filter : "all";
   if (section === session.section && nextFilter === session.categoryFilter && session.view === "browse") return;
   confirmLeave(() => {
@@ -967,8 +993,11 @@ function sidebar({ title, actions }) {
 }
 
 function browseActions() {
+  const canOrganize = session.section === "tools" || session.section === "reflect";
   return [
-    h("button", { type: "button", class: "btn btn-small", onclick: () => { session.view = "organize"; render(); } }, session.section === "tools" ? "管理工具" : "整理"),
+    canOrganize
+      ? h("button", { type: "button", class: "btn btn-small", onclick: () => { session.view = "organize"; render(); } }, session.section === "tools" ? "管理工具" : "整理")
+      : null,
     h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置"),
   ];
 }
@@ -1259,6 +1288,8 @@ function toolCard(tool) {
 
 function renderBrowse() {
   if (session.section === "tools") return renderTools();
+  const custom = findNavItem(session.section);
+  if (custom?.url) return renderEmbedPage(custom.url, custom.label);
   if (session.section === "experience") return renderExperience();
   if (session.section === "blog") return renderBlog();
   if (session.section === "goals") return renderGoals();
@@ -1917,6 +1948,166 @@ function periodHint(draft) {
   return `按这个分法，现在会打开「${tabMeta(tab).label}」。`;
 }
 
+function updateNavItems(mutator) {
+  const next = structuredClone(state);
+  next.navItems = normalizeNavItems(mutator(next.navItems));
+  const visible = new Set(next.navItems.filter((item) => !item.hidden).map((item) => item.id));
+  if (!visible.size) {
+    const fallback = next.navItems.find((item) => item.id === "reflect");
+    if (fallback) {
+      fallback.hidden = false;
+      visible.add(fallback.id);
+    }
+  }
+  if (!visible.has(session.section)) {
+    const fallbackId = visible.values().next().value || "reflect";
+    session.section = fallbackId;
+    next.lastSection = fallbackId;
+    session.view = "browse";
+    session.editor = null;
+    session.periodDraft = null;
+  }
+  if (!persist(next)) return false;
+  render();
+  return true;
+}
+
+function moveNavItem(id, delta) {
+  const items = navItems().slice();
+  const from = items.findIndex((item) => item.id === id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= items.length) return;
+  [items[from], items[to]] = [items[to], items[from]];
+  updateNavItems(() => items);
+}
+
+function toggleNavItem(id) {
+  const item = findNavItem(id);
+  if (item && !item.hidden && visibleNavItems().length === 1) {
+    session.notice = "至少保留一个导航。";
+    render();
+    return;
+  }
+  updateNavItems((items) => items.map((entry) => entry.id === id ? { ...entry, hidden: !entry.hidden } : entry));
+}
+
+function confirmDeleteNav(item) {
+  if (!item || isBuiltinNav(item.id)) return;
+  if (!item.hidden && visibleNavItems().length === 1) {
+    session.notice = "至少保留一个导航。";
+    render();
+    return;
+  }
+  openDialog({
+    message: `删除导航「${item.label}」？页面内容不会删除，只是不再显示这个入口。`,
+    confirmLabel: "删除",
+    cancelLabel: "取消",
+    tone: "danger",
+    onConfirm: () => updateNavItems((items) => items.filter((entry) => entry.id !== item.id)),
+  });
+}
+
+function openNavEditor(item = null) {
+  const labelInput = h("input", { type: "text", maxlength: "16", required: "required", value: item?.label || "" });
+  const urlInput = h("input", { type: "url", value: item?.url || "", placeholder: "https://example.com" });
+  const hint = h("p", { class: "fine-print" }, "");
+  const custom = !item || !isBuiltinNav(item.id);
+  const form = h("form", {
+    id: "nav-editor-form",
+    class: "nav-form",
+    onsubmit: (event) => {
+      event.preventDefault();
+      hint.textContent = "";
+      const label = labelInput.value.trim();
+      if (!label) {
+        hint.textContent = "请填导航名称。";
+        return;
+      }
+      const data = {
+        id: item?.id || `custom-${crypto.randomUUID()}`,
+        label,
+        hidden: item?.hidden || false,
+      };
+      if (custom) {
+        const result = normalizeUrl(urlInput.value);
+        if (!result.ok) {
+          hint.textContent = result.message;
+          return;
+        }
+        data.url = result.url;
+      }
+      const normalized = normalizeNavItem(data);
+      if (!normalized) {
+        hint.textContent = "这份导航还不能保存。";
+        return;
+      }
+      const next = structuredClone(state);
+      const index = next.navItems.findIndex((entry) => entry.id === normalized.id);
+      if (index >= 0) next.navItems[index] = normalized;
+      else next.navItems.push(normalized);
+      if (!persist(next)) {
+        hint.textContent = session.notice;
+        return;
+      }
+      closeDialog();
+    },
+  },
+    h("label", { class: "field" }, h("span", {}, "导航名称"), labelInput),
+    custom ? h("label", { class: "field" }, h("span", {}, "网页地址"), urlInput) : null,
+    hint);
+  openFormDialog({ title: item ? "编辑导航" : "添加导航", form, confirmLabel: "保存" });
+}
+
+function resetNavItems() {
+  openDialog({
+    message: "恢复默认导航？自定义网页入口会移除，名称和顺序会回到初始状态。",
+    confirmLabel: "恢复",
+    cancelLabel: "取消",
+    tone: "danger",
+    onConfirm: () => {
+      const next = structuredClone(state);
+      next.navItems = defaultState().navItems;
+      session.section = "reflect";
+      next.lastSection = "reflect";
+      session.view = "browse";
+      session.editor = null;
+      session.periodDraft = null;
+      if (!persist(next)) {
+        render();
+        return;
+      }
+      render();
+    },
+  });
+}
+
+function navPanel() {
+  const items = navItems();
+  const rows = h("ul", { class: "rows nav-rows" }, items.map((item, index) => {
+    const builtin = isBuiltinNav(item.id);
+    return h("li", { class: `manage-row nav-row${item.hidden ? " is-hidden" : ""}` },
+      h("span", { class: "manage-row-mark", "aria-hidden": "true" }, builtin ? "◆" : "↗"),
+      h("div", { class: "manage-row-main" },
+        h("span", { class: "manage-row-name" }, item.label),
+        h("span", { class: "manage-row-meta" }, builtin ? "内置分区" : clampText(item.url || "", 42))),
+      h("div", { class: "row-actions nav-actions" },
+        h("button", { type: "button", class: "btn btn-small", disabled: index === 0, onclick: () => moveNavItem(item.id, -1) }, "↑"),
+        h("button", { type: "button", class: "btn btn-small", disabled: index === items.length - 1, onclick: () => moveNavItem(item.id, 1) }, "↓"),
+        h("button", { type: "button", class: "btn btn-small", onclick: () => openNavEditor(item) }, "编辑"),
+        h("button", { type: "button", class: "btn btn-small", onclick: () => toggleNavItem(item.id) }, item.hidden ? "显示" : "隐藏"),
+        builtin
+          ? null
+          : h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteNav(item) }, "删除")));
+  }));
+  return h("section", { class: "panel" },
+    h("h2", { class: "panel-title" }, "左侧导航"),
+    h("p", { class: "fine-print" }, "可以改名、调整顺序、隐藏或添加自定义网页入口。自定义的入口会像经验沉淀一样打开。"),
+    rows,
+    h("div", { class: "choice-row" },
+      h("button", { type: "button", class: "btn", onclick: () => openNavEditor() }, "添加导航"),
+      h("button", { type: "button", class: "btn", onclick: resetNavItems }, "恢复默认")));
+}
+
 function renderSettings() {
   const draft = session.periodDraft;
   const hint = h("p", { class: "fine-print", id: "period-hint" }, periodHint(draft));
@@ -1964,6 +2155,7 @@ function renderSettings() {
         h("h2", { class: "panel-title" }, "打开时"),
         h("label", { class: "switch" }, openByTime, "按时间打开"),
         h("p", { class: "fine-print" }, "打开时进入当前时段。关掉后，停在上次看的那一页。")),
+      navPanel(),
       h("section", { class: "panel" },
         h("h2", { class: "panel-title" }, "主题"),
         h("div", { class: "theme-options", role: "group", "aria-label": "页面主题" },
@@ -2244,7 +2436,7 @@ function render() {
   document.body.dataset.section = session.section;
   const single = session.view === "browse" && isSingleFit() && window.innerWidth < 1024;
   document.body.classList.toggle("single-fit", single);
-  document.body.classList.toggle("has-tabs", session.section === "reflect" && (session.view === "browse" || session.view === "organize"));
+  document.body.classList.toggle("has-tabs", isVisibleNav("reflect") && session.section === "reflect" && (session.view === "browse" || session.view === "organize"));
   document.body.classList.toggle("has-canvas", (session.view === "browse" || session.view === "organize") && browseWide() && window.innerWidth >= 1024);
   document.body.classList.toggle("is-layout", session.view === "organize" && browseWide() && window.innerWidth >= 1024);
   liveLayout.frames = {};

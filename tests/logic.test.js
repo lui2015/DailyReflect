@@ -49,6 +49,27 @@ test("stored state defaults to cyber while keeping an explicit light choice", ()
   assert.equal(goals.state.lastSection, "goals");
 });
 
+test("navigation items keep custom entries, hidden flags and order", () => {
+  const base = defaultState();
+  const parsed = parseStored(JSON.stringify({
+    ...base,
+    lastSection: "custom-box",
+    navItems: [
+      { id: "goals", label: "目标", hidden: false },
+      { id: "custom-box", label: "工具箱", url: "example.com", hidden: false },
+      { id: "tools", label: "工具", hidden: true },
+    ],
+  }));
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.state.navItems.slice(0, 3).map((item) => item.id), ["goals", "custom-box", "tools"]);
+  assert.equal(parsed.state.navItems[0].label, "目标");
+  assert.equal(parsed.state.navItems[1].url, "https://example.com");
+  assert.equal(parsed.state.navItems[2].hidden, true);
+  assert.equal(parsed.state.lastSection, "custom-box");
+  const hidden = parseStored(JSON.stringify({ ...base, lastSection: "tools", navItems: [{ id: "tools", label: "工具", hidden: true }] }));
+  assert.equal(hidden.state.lastSection, "reflect");
+});
+
 test("custom periods stay in morning, noon, evening order around midnight", () => {
   const periods = {
     morning: { start: "22:00" },

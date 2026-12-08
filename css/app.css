@@ -1622,6 +1622,30 @@ button[type="submit"]:disabled { opacity: 0.6; cursor: wait; }
   .account-row .row-actions { width: 100%; justify-content: flex-start; }
 }
 
+.nav-rows { display: grid; gap: 8px; margin-bottom: 16px; }
+
+.nav-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.nav-row.is-hidden { opacity: 0.55; }
+.nav-row .manage-row-main { flex: 1 1 160px; min-width: 0; display: grid; gap: 2px; }
+.nav-row .manage-row-name { font-weight: 700; overflow-wrap: anywhere; }
+.nav-row .manage-row-meta { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.nav-row .row-actions { width: auto; justify-content: flex-end; grid-column: auto; }
+.nav-actions .btn { min-height: 32px; padding: 4px 8px; font-size: 13px; }
+
+@media (max-width: 640px) {
+  .nav-row .row-actions { width: 100%; justify-content: flex-start; }
+}
+
 /* ===== 主题切换 ===== */
 .theme-options {
   display: grid;

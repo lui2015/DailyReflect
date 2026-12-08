@@ -8,6 +8,14 @@ export const TABS = [
 const TAB_IDS = TABS.filter((tab) => !tab.special).map((tab) => tab.id);
 const HEIGHTS = ["fit", "half", "tall"];
 
+export const BUILTIN_SECTIONS = [
+  { id: "tools", label: "我的工具" },
+  { id: "reflect", label: "每日三看" },
+  { id: "experience", label: "经验沉淀" },
+  { id: "blog", label: "我的博客" },
+  { id: "goals", label: "目标管理" },
+];
+
 export function defaultState() {
   return {
     version: 1,
@@ -15,6 +23,7 @@ export function defaultState() {
     theme: "cyber",
     lastSection: "reflect",
     lastTab: "morning",
+    navItems: BUILTIN_SECTIONS.map((item) => ({ ...item, hidden: false })),
     seenCover: false,
     periods: {
       morning: { start: "05:00" },
@@ -58,6 +67,35 @@ export function normalizeTool(value) {
     return { id, name, type: "html", fileId, categoryId, iconId };
   }
   return null;
+}
+
+export function normalizeNavItem(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const id = typeof value.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.id) ? value.id : "";
+  const label = typeof value.label === "string" ? value.label.trim().slice(0, 16) : "";
+  if (!id || !label) return null;
+  const hidden = value.hidden === true;
+  if (BUILTIN_SECTIONS.some((item) => item.id === id)) return { id, label, hidden };
+  const url = normalizeUrl(typeof value.url === "string" ? value.url : "");
+  if (!url.ok) return null;
+  return { id, label, url: url.url, hidden };
+}
+
+export function normalizeNavItems(value) {
+  const defaults = defaultState().navItems;
+  if (!Array.isArray(value)) return defaults;
+  const result = [];
+  const seen = new Set();
+  for (const entry of value.slice(0, 30)) {
+    const item = normalizeNavItem(entry);
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.push(item);
+  }
+  for (const item of defaults) {
+    if (!seen.has(item.id)) result.push(item);
+  }
+  return result;
 }
 
 export function minutesOf(value) {
@@ -339,7 +377,9 @@ export function parseStored(text) {
   const state = defaultState();
   state.openByTime = data.openByTime !== false;
   state.theme = data.theme === "light" ? "light" : "cyber";
-  state.lastSection = ["tools", "experience", "blog", "goals"].includes(data.lastSection) ? data.lastSection : "reflect";
+  state.navItems = normalizeNavItems(data.navItems);
+  const visibleNavIds = state.navItems.filter((item) => !item.hidden).map((item) => item.id);
+  state.lastSection = visibleNavIds.includes(data.lastSection) ? data.lastSection : (visibleNavIds[0] || "reflect");
   state.lastTab = TAB_IDS.includes(data.lastTab) ? data.lastTab : "morning";
   const blocks = [];
   for (const id of TAB_IDS) {
