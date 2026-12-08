@@ -48,6 +48,7 @@ const session = {
 let state = defaultState();
 let embedTimers = [];
 let saveTimer = null;
+let pendingRemoteSave = false;
 
 function savedSection() {
   return ["tools", "experience", "blog", "goals"].includes(state.lastSection) ? state.lastSection : "reflect";
@@ -135,8 +136,11 @@ function messageFor(error) {
 function scheduleRemoteSave() {
   if (!session.user) return;
   clearTimeout(saveTimer);
+  pendingRemoteSave = true;
   saveTimer = setTimeout(() => {
-    api.saveState(state).catch(() => {
+    api.saveState(state).then(() => {
+      pendingRemoteSave = false;
+    }).catch(() => {
       session.notice = "设置没能同步到服务器，请检查网络后重试。";
       if (session.view !== "edit") render();
     });
@@ -288,6 +292,8 @@ function openSettings() {
 async function applySession(user) {
   session.user = user;
   session.loginError = "";
+  clearTimeout(saveTimer);
+  pendingRemoteSave = false;
   const scopedKey = `daily-reflect-state:${user.username}`;
   store = createStore(window.localStorage, scopedKey);
   let loaded = store.load();
@@ -332,6 +338,7 @@ async function applySession(user) {
 
 async function handleLogout() {
   clearTimeout(saveTimer);
+  pendingRemoteSave = false;
   if (session.user) {
     try { await api.saveState(state); } catch { /* 离线时保留本机记录 */ }
     await api.logout().catch(() => {});
@@ -2292,7 +2299,8 @@ function bindGlobalEvents() {
     }
   });
   window.addEventListener("beforeunload", (event) => {
-    if (session.user) {
+    if (session.user && pendingRemoteSave) {
+      clearTimeout(saveTimer);
       fetch("/DailyReflect/api/state", {
         method: "PUT",
         keepalive: true,
