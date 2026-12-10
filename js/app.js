@@ -1281,7 +1281,7 @@ function setCategoryFilter(id) {
   render();
 }
 
-function categoryTabs(tools, filterCategories) {
+function categoryTabs(tools, filterCategories, extra = null) {
   return h("nav", { class: "category-tabs", "aria-label": "工具分类" },
     h("button", {
       type: "button",
@@ -1294,7 +1294,8 @@ function categoryTabs(tools, filterCategories) {
       class: "category-tab",
       "aria-selected": session.categoryFilter === category.id ? "true" : "false",
       onclick: () => setCategoryFilter(category.id),
-    }, `${category.name}（${categoryTotal(category.id)}）`)));
+    }, `${category.name}（${categoryTotal(category.id)}）`)),
+    extra);
 }
 
 function renderEmbedPage(url, title, makeActions = embedActions, variant = "") {
@@ -1401,7 +1402,9 @@ function renderTools(context = toolContext()) {
     chrome({ actions }),
     h("main", { class: "stage stage-tools", id: "content", tabindex: "-1" },
       notice(),
-      categoryTabs(tools, filterCategories),
+      categoryTabs(tools, filterCategories, context.child
+        ? h("button", { type: "button", class: "btn btn-small tools-manage-btn", onclick: goOrganize }, "整理这一页")
+        : null),
       h("div", { class: "tool-library" }, sections)),
     bottomTabs());
 }

@@ -1282,6 +1282,15 @@ body.is-resizing-y, body.is-resizing-y * { cursor: row-resize; }
   box-shadow: var(--tool-shadow);
 }
 
+.tools-manage-btn {
+  margin-left: auto;
+  min-height: 38px;
+  padding: 5px 14px;
+  border-radius: 11px;
+  font-family: var(--display);
+  font-size: 14px;
+}
+
 .tool-library {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
