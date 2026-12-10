@@ -1389,7 +1389,11 @@ function renderTools(context = toolContext()) {
     : [h("article", { class: "tool-empty-panel" },
         h("p", { class: "empty-copy" }, "这里还没有工具。"),
         h("p", { class: "fine-print" }, context.child
-          ? "点「整理这一页」可以新增分类、添加网址或上传 HTML。"
+          ? [
+              "点",
+              h("button", { type: "button", class: "inline-action", onclick: goOrganize }, "整理这一页"),
+              "可以新增分类、添加网址或上传 HTML。",
+            ]
           : "到「管理工具」里可以新增分类、添加网址或上传 HTML。"))];
   const actions = context.child ? myToolsBrowseActions() : browseActions();
   return h("div", { class: "app" },
