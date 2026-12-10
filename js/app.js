@@ -993,7 +993,7 @@ function subNavButton(child, parentId) {
 function sectionNav(className = "sections sections-side") {
   const side = className.includes("sections-side");
   const entries = visibleNavItems().map((item) => {
-    if (side && !item.url) {
+    if (side) {
       const children = navChildren(item).filter((child) => !child.hidden);
       const periods = item.id === "reflect" && session.section === "reflect" && ["browse", "organize"].includes(session.view);
       if (children.length || periods) {
@@ -1382,6 +1382,7 @@ function renderTools(context = toolContext()) {
   const shown = visibleCategories();
   const topShown = shown.filter((category) => !category.parentId);
   const standalone = shown.filter((category) => category.parentId && !topShown.some((top) => top.id === category.parentId));
+  const manageLabel = context.child ? "整理这一页" : "管理工具";
   const sections = tools.length
     ? [
         ...topShown.map((top) => renderToolSection(top, shown.filter((category) => category.parentId === top.id))),
@@ -1389,13 +1390,10 @@ function renderTools(context = toolContext()) {
       ]
     : [h("article", { class: "tool-empty-panel" },
         h("p", { class: "empty-copy" }, "这里还没有工具。"),
-        h("p", { class: "fine-print" }, context.child
-          ? [
-              "点",
-              h("button", { type: "button", class: "inline-action", onclick: goOrganize }, "整理这一页"),
-              "可以新增分类、添加网址或上传 HTML。",
-            ]
-          : "到「管理工具」里可以新增分类、添加网址或上传 HTML。"))];
+        h("p", { class: "fine-print" },
+          "到",
+          h("button", { type: "button", class: "inline-action", onclick: goOrganize }, manageLabel),
+          "里可以新增分类、添加网址或上传 HTML。"))];
   const actions = context.child ? myToolsBrowseActions() : browseActions();
   return h("div", { class: "app" },
     sidebar({ actions, tabs: false }),
@@ -1408,9 +1406,8 @@ function renderTools(context = toolContext()) {
       tabindex: "-1",
     },
       notice(),
-      categoryTabs(tools, filterCategories, context.child
-        ? h("button", { type: "button", class: "btn btn-small tools-manage-btn", onclick: goOrganize }, "整理这一页")
-        : null),
+      categoryTabs(tools, filterCategories,
+        h("button", { type: "button", class: "btn btn-small tools-manage-btn", onclick: goOrganize }, manageLabel)),
       h("div", { class: "tool-library" }, sections)),
     bottomTabs());
 }
