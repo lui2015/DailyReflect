@@ -1219,7 +1219,7 @@ function isMyToolsNavView() {
 
 function myToolsBrowseActions() {
   return [
-    h("button", { type: "button", class: "btn btn-small", onclick: goOrganize }, "整理这一页"),
+    h("button", { type: "button", class: "btn btn-small", onclick: goOrganize }, "管理工具"),
     h("button", { type: "button", class: "btn btn-small", onclick: openSettings }, "设置"),
   ];
 }
@@ -1419,7 +1419,7 @@ function renderTools(context = toolContext()) {
   const topShown = shown.filter((category) => !category.parentId);
   const standalone = shown.filter((category) => category.parentId && !topShown.some((top) => top.id === category.parentId));
   const custom = Boolean(context.child || context.navItem);
-  const manageLabel = custom ? "整理这一页" : "管理工具";
+  const manageLabel = "管理工具";
   const sections = tools.length
     ? [
         ...topShown.map((top) => renderToolSection(top, shown.filter((category) => category.parentId === top.id))),
@@ -2706,7 +2706,7 @@ function renderSettings() {
             type: "button",
             class: "btn",
             onclick: () => confirmLeave(goOrganize),
-          }, customTools ? "整理这页工具" : session.section === "tools" ? "管理工具" : "整理这一页"))
+          }, customTools || session.section === "tools" ? "管理工具" : "整理这一页"))
         : null,
       navPanel(),
       h("section", { class: "panel" },
