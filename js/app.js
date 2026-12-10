@@ -27,6 +27,7 @@ const BODY_MAX = 5000;
 const TODO_MAX = 200;
 const EMBED_WAIT = 12000;
 const ALL_TOOLS_TAB = "all-tools";
+const EXTERNAL_TOOLS_TAB = "external-tools";
 
 const session = {
   view: "cover",
@@ -933,6 +934,7 @@ function bottomTabs() {
 }
 
 function sectionLabel() {
+  if (session.section === "tools" && session.categoryFilter === EXTERNAL_TOOLS_TAB) return "外部工具";
   const item = findNavItem(session.section);
   if (item) return item.label;
   const builtin = BUILTIN_SECTIONS.find((entry) => entry.id === session.section);
@@ -950,15 +952,23 @@ function sectionButton(item) {
   }, item.label);
 }
 
-function allToolsButton(label) {
-  const selected = session.section === "tools" && session.categoryFilter === ALL_TOOLS_TAB;
+function toolSubButton(label, filter, className = "") {
+  const selected = session.section === "tools" && session.categoryFilter === filter;
   return h("button", {
     type: "button",
-    class: "section-btn section-sub-btn",
+    class: `section-btn section-sub-btn ${className}`.trim(),
     "aria-current": selected ? "page" : "false",
-    "data-view": "all-tools",
-    onclick: () => switchSection("tools", ALL_TOOLS_TAB),
+    "data-view": filter,
+    onclick: () => switchSection("tools", filter),
   }, label);
+}
+
+function allToolsButton(label) {
+  return toolSubButton(label, ALL_TOOLS_TAB);
+}
+
+function externalToolsButton(label) {
+  return toolSubButton(label, EXTERNAL_TOOLS_TAB, "section-external-tools-btn");
 }
 
 function sectionNav(className = "sections sections-side") {
@@ -967,7 +977,7 @@ function sectionNav(className = "sections sections-side") {
     if (item.id === "tools" && side && !item.url) {
       return h("div", { class: "section-group section-group-tools" },
         sectionButton(item),
-        ...(session.section === "tools" ? [allToolsButton("所有工具")] : []));
+        ...(session.section === "tools" ? [allToolsButton("所有工具"), externalToolsButton("外部工具")] : []));
     }
     if (item.id === "reflect" && side && !item.url && session.section === "reflect" && ["browse", "organize"].includes(session.view)) {
       return h("div", { class: "section-group section-group-reflect" },
@@ -1192,13 +1202,15 @@ function categoryTabs(tools, filterCategories) {
     }, `${category.name}（${categoryTotal(category.id)}）`)));
 }
 
-function renderEmbedPage(url, title, makeActions = embedActions) {
+function renderEmbedPage(url, title, makeActions = embedActions, variant = "") {
   const loginHint = embedLoginHint(url);
+  const stageClass = `stage stage-all-tools${variant ? ` stage-${variant}` : ""}`;
+  const frameClass = `all-tools-frame${variant ? ` ${variant}-frame` : ""}${loginHint ? " has-login-hint" : ""}`;
   return h("div", { class: "app" },
     sidebar({ actions: makeActions(), tabs: false }),
     chrome({ actions: makeActions() }),
-    h("main", { class: "stage stage-all-tools", id: "content", tabindex: "-1" },
-      h("div", { class: `all-tools-frame${loginHint ? " has-login-hint" : ""}` },
+    h("main", { class: stageClass, id: "content", tabindex: "-1" },
+      h("div", { class: frameClass },
         loginHint,
         h("iframe", {
           src: url,
@@ -1236,6 +1248,10 @@ function renderAllToolsTab() {
   return renderEmbedPage("https://www.luliming.xyz/tools/", "所有工具");
 }
 
+function renderExternalToolsTab() {
+  return renderEmbedPage("https://www.luliming.xyz/tools/", "外部工具", embedActions, "external-tools");
+}
+
 function renderExperience() {
   return renderEmbedPage("https://www.luliming.xyz/experience/latest", "经验沉淀");
 }
@@ -1250,6 +1266,7 @@ function renderGoals() {
 
 function renderTools() {
   if (session.categoryFilter === ALL_TOOLS_TAB) return renderAllToolsTab();
+  if (session.categoryFilter === EXTERNAL_TOOLS_TAB) return renderExternalToolsTab();
   const tools = toolList();
   const filterCategories = topCategories();
   if (session.categoryFilter !== "all" && !filterCategories.some((category) => category.id === session.categoryFilter)) {
@@ -2600,7 +2617,7 @@ function render() {
           : session.view === "settings"
             ? renderSettings()
             : renderBrowse();
-  const embedActive = (session.section === "tools" && session.categoryFilter === ALL_TOOLS_TAB)
+  const embedActive = (session.section === "tools" && [ALL_TOOLS_TAB, EXTERNAL_TOOLS_TAB].includes(session.categoryFilter))
     || session.section === "experience"
     || session.section === "blog"
     || session.section === "goals";
