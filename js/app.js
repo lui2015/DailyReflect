@@ -994,8 +994,9 @@ function sectionNav(className = "sections sections-side") {
   const side = className.includes("sections-side");
   const entries = visibleNavItems().map((item) => {
     if (side) {
-      const children = navChildren(item).filter((child) => !child.hidden);
-      const periods = item.id === "reflect" && session.section === "reflect" && ["browse", "organize"].includes(session.view);
+      const active = session.section === item.id;
+      const children = active ? navChildren(item).filter((child) => !child.hidden) : [];
+      const periods = item.id === "reflect" && active && ["browse", "organize"].includes(session.view);
       if (children.length || periods) {
         const groupClass = item.id === "tools"
           ? "section-group-tools"
