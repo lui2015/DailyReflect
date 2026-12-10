@@ -8,6 +8,8 @@ import {
   groupBlocks,
   minutesOf,
   moveItem,
+  MY_TOOLS_VIEW,
+  normalizeNavChildren,
   normalizeUrl,
   parseStored,
   resizeFrame,
@@ -168,6 +170,73 @@ test("nav children migrate, keep edits and allow deletions", () => {
     navItems: [{ id: "tools", label: "我的工具", hidden: false, children: [] }],
   }));
   assert.deepEqual(cleared.state.navItems[0].children, []);
+});
+
+test("nav child view starts with isolated empty my tools content", () => {
+  const children = normalizeNavChildren([
+    { id: "native", label: "我的工具页", view: MY_TOOLS_VIEW, color: "pink" },
+    { id: "bad", label: "无效视图", view: "unknown" },
+  ]);
+  assert.equal(children.length, 1);
+  assert.equal(children[0].view, MY_TOOLS_VIEW);
+  assert.equal(children[0].color, "pink");
+  assert.deepEqual(children[0].categories, defaultState().categories);
+  assert.deepEqual(children[0].tools, []);
+
+  children[0].categories[0].name = "改过的分类";
+  children[0].tools.push({ id: "new" });
+  assert.equal(defaultState().categories[0].name, "默认");
+  assert.deepEqual(normalizeNavChildren([
+    { id: "native", label: "我的工具页", view: MY_TOOLS_VIEW, color: "pink" },
+  ])[0].tools, []);
+});
+
+test("my tools child keeps its own categories and tools without touching global tools", () => {
+  const globalCategories = [{ id: "global", name: "全局分类", parentId: "" }];
+  const globalTools = [{
+    id: "global-tool",
+    name: "全局工具",
+    type: "link",
+    url: "https://global.example.com",
+    categoryId: "global",
+    iconId: "",
+  }];
+  const childCategories = [{ id: "child", name: "子项分类", parentId: "" }];
+  const childTools = [{
+    id: "child-tool",
+    name: "子项工具",
+    type: "link",
+    url: "https://child.example.com",
+    categoryId: "child",
+    iconId: "",
+  }];
+  const stored = parseStored(JSON.stringify({
+    ...defaultState(),
+    categories: globalCategories,
+    tools: globalTools,
+    lastSection: "reflect",
+    lastSubSection: "native",
+    navItems: [{
+      id: "reflect",
+      label: "每日三省",
+      hidden: false,
+      children: [{
+        id: "native",
+        label: "我的工具页",
+        view: MY_TOOLS_VIEW,
+        color: "green",
+        categories: childCategories,
+        tools: childTools,
+      }],
+    }],
+  }));
+  assert.equal(stored.ok, true);
+  const child = stored.state.navItems[0].children[0];
+  assert.deepEqual(child.categories, childCategories);
+  assert.deepEqual(child.tools, childTools);
+  assert.deepEqual(stored.state.categories, globalCategories);
+  assert.deepEqual(stored.state.tools, globalTools);
+  assert.equal(stored.state.lastSubSection, "native");
 });
 
 test("custom periods stay in morning, noon, evening order around midnight", () => {

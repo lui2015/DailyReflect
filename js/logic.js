@@ -10,6 +10,8 @@ const HEIGHTS = ["fit", "half", "tall"];
 const NAV_CARD_MAX = 12;
 const NAV_CHILD_MAX = 12;
 const NAV_COLORS = ["cyan", "purple", "pink", "green"];
+export const MY_TOOLS_VIEW = "my-tools";
+const NAV_CHILD_VIEWS = ["all-tools", "external-tools", MY_TOOLS_VIEW];
 const LEGACY_REFLECT_LABEL = "\u6bcf\u65e5\u4e09\u770b";
 const DEFAULT_TOOL_CHILDREN = [
   { id: "all-tools", label: "所有工具", view: "all-tools", hidden: false, color: "cyan" },
@@ -82,6 +84,41 @@ export function normalizeTool(value) {
   return null;
 }
 
+function normalizeToolCategories(value) {
+  if (!Array.isArray(value)) return [];
+  const categories = value
+    .map(normalizeCategory)
+    .filter((category, index, list) => category && list.findIndex((item) => item?.id === category.id) === index);
+  if (!categories.length) return [];
+  const topIds = new Set(categories.filter((category) => !category.parentId).map((category) => category.id));
+  if (!topIds.size) {
+    categories[0].parentId = "";
+    topIds.add(categories[0].id);
+  }
+  categories.forEach((category) => {
+    if (category.parentId && (!topIds.has(category.parentId) || category.parentId === category.id)) {
+      category.parentId = "";
+    }
+  });
+  return categories;
+}
+
+function normalizeMyToolsData(categoriesValue, toolsValue) {
+  const categories = normalizeToolCategories(categoriesValue);
+  if (!categories.length) return { categories: defaultState().categories, tools: [] };
+  const categoryIds = categories.map((category) => category.id);
+  const tools = Array.isArray(toolsValue)
+    ? toolsValue
+      .map(normalizeTool)
+      .filter(Boolean)
+      .map((tool) => ({
+        ...tool,
+        categoryId: categoryIds.includes(tool.categoryId) ? tool.categoryId : categoryIds[0],
+      }))
+    : [];
+  return { categories, tools };
+}
+
 export function normalizeNavCard(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const id = typeof value.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.id) ? value.id : "";
@@ -107,10 +144,17 @@ export function normalizeNavChildren(value) {
     if (!id || !label || seen.has(id)) continue;
     const hidden = entry.hidden === true;
     const color = normalizeNavColor(entry.color);
-    const view = entry.view === "all-tools" || entry.view === "external-tools" ? entry.view : "";
+    const view = NAV_CHILD_VIEWS.includes(entry.view) ? entry.view : "";
     if (view) {
       seen.add(id);
-      result.push({ id, label, hidden, view, color });
+      result.push({
+        id,
+        label,
+        hidden,
+        view,
+        color,
+        ...(view === MY_TOOLS_VIEW ? normalizeMyToolsData(entry.categories, entry.tools) : {}),
+      });
       continue;
     }
     if (entry.type === "cards") {
