@@ -37,6 +37,7 @@ export function defaultState() {
     navItems: BUILTIN_SECTIONS.map((item) => ({
       ...item,
       hidden: false,
+      color: "cyan",
       children: item.id === "tools" ? DEFAULT_TOOL_CHILDREN.map((child) => ({ ...child })) : [],
     })),
     seenCover: false,
@@ -180,6 +181,7 @@ export function normalizeNavItem(value) {
   const label = typeof value.label === "string" ? value.label.trim().slice(0, 16) : "";
   if (!id || !label) return null;
   const hidden = value.hidden === true;
+  const color = normalizeNavColor(value.color);
   const rawUrl = typeof value.url === "string" ? value.url.trim() : "";
   const urlResult = rawUrl ? normalizeUrl(rawUrl) : null;
   const builtin = BUILTIN_SECTIONS.some((item) => item.id === id);
@@ -189,21 +191,22 @@ export function normalizeNavItem(value) {
   const children = normalizeNavChildren(childrenSource);
   if (builtin) {
     const migrated = id === "reflect" && label === LEGACY_REFLECT_LABEL ? "每日三省" : label;
-    if (urlResult?.ok) return { id, label: migrated, hidden, type: "embed", url: urlResult.url, children };
-    return { id, label: migrated, hidden, children };
+    if (urlResult?.ok) return { id, label: migrated, hidden, color, type: "embed", url: urlResult.url, children };
+    return { id, label: migrated, hidden, color, children };
   }
   if (value.type === "cards") {
     const cards = Array.isArray(value.cards)
       ? value.cards.slice(0, NAV_CARD_MAX).map(normalizeNavCard).filter(Boolean)
       : [];
     if (!cards.length) return null;
-    return { id, label, hidden, type: "cards", cards, children };
+    return { id, label, hidden, color, type: "cards", cards, children };
   }
   if (value.view === MY_TOOLS_VIEW) {
     return {
       id,
       label,
       hidden,
+      color,
       view: MY_TOOLS_VIEW,
       children,
       ...normalizeMyToolsData(value.categories, value.tools),
@@ -211,7 +214,7 @@ export function normalizeNavItem(value) {
   }
   const url = normalizeUrl(typeof value.url === "string" ? value.url : "");
   if (!url.ok) return null;
-  return { id, label, url: url.url, hidden, type: "embed", children };
+  return { id, label, url: url.url, hidden, color, type: "embed", children };
 }
 
 export function normalizeNavItems(value) {

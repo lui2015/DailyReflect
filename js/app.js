@@ -302,6 +302,11 @@ function goOrganize() {
   render();
 }
 
+function saveAndGoBrowse() {
+  if (!persist(structuredClone(state))) return;
+  goBrowse();
+}
+
 function switchTab(id) {
   if (!TABS.some((tab) => !tab.special && tab.id === id)) return;
   const fromTab = Boolean(document.activeElement?.getAttribute?.("data-tab"));
@@ -970,7 +975,7 @@ function sectionButton(item) {
   const selected = session.section === item.id;
   return h("button", {
     type: "button",
-    class: "section-btn",
+    class: `section-btn color-${item.color || "cyan"}`,
     "aria-current": selected ? "page" : "false",
     "data-section": item.id,
     onclick: () => switchSection(item.id),
@@ -1565,7 +1570,8 @@ function renderToolsManage(context = toolContext()) {
           : "分类和工具都在这里集中管理，新增与编辑会直接弹出表单。")),
       h("div", { class: "add-row" },
         h("button", { type: "button", class: "btn btn-primary", onclick: () => openToolEditor(null) }, "添加工具"),
-        h("button", { type: "button", class: "btn", onclick: () => openCategoryEditor(null) }, "新增分类")),
+        h("button", { type: "button", class: "btn", onclick: () => openCategoryEditor(null) }, "新增分类"),
+        h("button", { type: "button", class: "btn save-row-btn", onclick: saveAndGoBrowse }, "保存")),
       h("section", { class: "panel manage-list" },
         h("div", { class: "manage-list-head" },
           h("h2", {}, "分类"),
@@ -2272,6 +2278,13 @@ function openNavEditor(item = null) {
   const labelInput = h("input", { type: "text", maxlength: "16", required: "required", value: item?.label || "" });
   const hint = h("p", { class: "fine-print" }, "");
 
+  const colorSelect = h("select", {},
+    h("option", { value: "cyan" }, "青色"),
+    h("option", { value: "purple" }, "紫色"),
+    h("option", { value: "pink" }, "粉色"),
+    h("option", { value: "green" }, "绿色"));
+  colorSelect.value = normalizeNavColor(item?.color);
+
   const typeSelect = h("select", {},
     h("option", { value: "embed" }, "内嵌网页"),
     h("option", { value: "cards" }, "网页卡片墙"),
@@ -2345,6 +2358,7 @@ function openNavEditor(item = null) {
         id: item?.id || `custom-${crypto.randomUUID()}`,
         label,
         hidden: item?.hidden || false,
+        color: colorSelect.value,
         children: navChildren(item),
       };
       if (custom) {
@@ -2409,6 +2423,7 @@ function openNavEditor(item = null) {
     },
   },
     h("label", { class: "field" }, h("span", {}, "导航名称"), labelInput),
+    h("label", { class: "field" }, h("span", {}, "颜色"), colorSelect),
     custom ? h("label", { class: "field" }, h("span", {}, "类型"), typeSelect) : null,
     embedFields,
     custom ? cardsFields : null,
@@ -2622,7 +2637,7 @@ function navPanel() {
           h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteNavChild(item.id, child) }, "删除")))));
     return h("li", { class: `nav-item${item.hidden ? " is-hidden" : ""}` },
       h("div", { class: "manage-row nav-row" },
-        h("span", { class: "manage-row-mark", "aria-hidden": "true" }, builtin ? "◆" : "↗"),
+        h("span", { class: `manage-row-mark color-${item.color || "cyan"}`, "aria-hidden": "true" }, builtin ? "◆" : "↗"),
         h("div", { class: "manage-row-main" },
           h("span", { class: "manage-row-name" }, item.label),
           h("span", { class: "manage-row-meta" }, meta)),

@@ -256,6 +256,7 @@ test("custom top-level my tools nav keeps isolated content", () => {
       id: "study-tools",
       label: "学习工具页",
       hidden: false,
+      color: "purple",
       view: MY_TOOLS_VIEW,
       categories,
       tools,
@@ -264,6 +265,7 @@ test("custom top-level my tools nav keeps isolated content", () => {
   assert.equal(stored.ok, true);
   const item = stored.state.navItems[0];
   assert.equal(item.view, MY_TOOLS_VIEW);
+  assert.equal(item.color, "purple");
   assert.deepEqual(item.categories, categories);
   assert.deepEqual(item.tools, tools);
   assert.equal(stored.state.tools.length, 1);

@@ -124,6 +124,7 @@ body.single-fit .app {
 }
 
 .add-row { margin-bottom: 14px; }
+.save-row-btn { margin-left: auto; }
 
 .cover-start { min-width: 168px; }
 
@@ -347,6 +348,27 @@ body.single-fit .stage {
   --child-border: rgba(87, 227, 154, 0.38);
   --child-glow: rgba(87, 227, 154, 0.24);
   --child-ink: #06111d;
+}
+
+.nav-row > .manage-row-mark[class*="color-"] { color: var(--child-color); }
+
+.sections-side .section-btn[aria-current="page"][class*="color-"] {
+  color: var(--child-color);
+  border-color: var(--child-color);
+  background: var(--child-wash);
+  box-shadow: inset 3px 0 0 var(--child-color), 0 0 18px var(--child-glow);
+}
+
+.sections-side .section-btn[aria-current="page"][class*="color-"]::before {
+  background: var(--child-color);
+  box-shadow: 0 0 8px var(--child-color);
+}
+
+.sections-top .section-btn[aria-current="page"][class*="color-"] {
+  color: var(--child-ink);
+  background: var(--child-color);
+  border-color: var(--child-color);
+  box-shadow: 0 0 16px var(--child-glow);
 }
 
 .sections-side .section-child-btn[aria-current="page"] {
@@ -1996,12 +2018,28 @@ body[data-theme="cyber"] .sections-side .section-btn[aria-current="page"] {
   box-shadow: inset 3px 0 0 var(--accent), 0 0 18px rgba(35, 230, 255, 0.3);
 }
 
+body[data-theme="cyber"] .sections-side .section-btn[aria-current="page"][class*="color-"] {
+  color: var(--child-color);
+  background: linear-gradient(90deg, var(--child-wash), transparent);
+  border-color: var(--child-color);
+  text-shadow: 0 0 12px var(--child-glow);
+  box-shadow: inset 3px 0 0 var(--child-color), 0 0 18px var(--child-glow);
+}
+
 body[data-theme="cyber"] .sections-top .section-btn[aria-current="page"] {
   color: #06111d;
   background: var(--accent);
   border-color: var(--accent);
   text-shadow: none;
   box-shadow: 0 0 16px rgba(35, 230, 255, 0.35);
+}
+
+body[data-theme="cyber"] .sections-top .section-btn[aria-current="page"][class*="color-"] {
+  color: var(--child-ink);
+  background: var(--child-color);
+  border-color: var(--child-color);
+  text-shadow: none;
+  box-shadow: 0 0 16px var(--child-glow);
 }
 
 body[data-theme="cyber"] .sections-side .section-external-tools-btn[aria-current="page"] {
