@@ -10,6 +10,8 @@ import {
   rotationFrom,
   moveItem,
   normalizeCategory,
+  normalizeNavChildren,
+  normalizeNavColor,
   normalizeNavItem,
   normalizeNavItems,
   normalizeTool,
@@ -32,6 +34,7 @@ const EXTERNAL_TOOLS_TAB = "external-tools";
 const session = {
   view: "cover",
   section: "reflect",
+  subSection: null,
   categoryFilter: "all",
   tab: "morning",
   editor: null,
@@ -81,6 +84,25 @@ function isBuiltinNav(id) {
 function savedSection() {
   if (isVisibleNav(state.lastSection)) return state.lastSection;
   return visibleNavItems()[0]?.id || "reflect";
+}
+
+function navChildren(item) {
+  return Array.isArray(item?.children) ? item.children : [];
+}
+
+function findSubNav(section, id) {
+  return navChildren(findNavItem(section)).find((child) => child.id === id) || null;
+}
+
+function activeSubNav() {
+  if (!session.subSection || !isVisibleNav(session.section)) return null;
+  const child = findSubNav(session.section, session.subSection);
+  return child && !child.hidden ? child : null;
+}
+
+function restoreSubSection() {
+  const child = findSubNav(session.section, state.lastSubSection);
+  session.subSection = child && !child.hidden ? child.id : null;
 }
 
 function h(tag, props, ...kids) {
@@ -383,6 +405,7 @@ async function applySession(user) {
       : "没能连上服务器，暂时使用本机记录。";
   }
   session.section = savedSection();
+  restoreSubSection();
   session.tab = state.openByTime ? tabForTime(state.periods, new Date()) : state.lastTab;
   if (loaded.unreadable) {
     session.notice = "这份本机记录认不出来，原来的内容还留着。可以在设置里清除后重新开始。";
@@ -934,7 +957,8 @@ function bottomTabs() {
 }
 
 function sectionLabel() {
-  if (session.section === "tools" && session.categoryFilter === EXTERNAL_TOOLS_TAB) return "外部工具";
+  const child = activeSubNav();
+  if (child) return child.label;
   const item = findNavItem(session.section);
   if (item) return item.label;
   const builtin = BUILTIN_SECTIONS.find((entry) => entry.id === session.section);
@@ -952,37 +976,34 @@ function sectionButton(item) {
   }, item.label);
 }
 
-function toolSubButton(label, filter, className = "") {
-  const selected = session.section === "tools" && session.categoryFilter === filter;
+function subNavButton(child, parentId) {
+  const selected = session.section === parentId && session.subSection === child.id;
+  const classes = ["section-btn", "section-sub-btn", "section-child-btn", `color-${child.color || "cyan"}`];
+  if (child.view === EXTERNAL_TOOLS_TAB) classes.push("section-external-tools-btn");
   return h("button", {
     type: "button",
-    class: `section-btn section-sub-btn ${className}`.trim(),
+    class: classes.join(" "),
     "aria-current": selected ? "page" : "false",
-    "data-view": filter,
-    onclick: () => switchSection("tools", filter),
-  }, label);
-}
-
-function allToolsButton(label) {
-  return toolSubButton(label, ALL_TOOLS_TAB);
-}
-
-function externalToolsButton(label) {
-  return toolSubButton(label, EXTERNAL_TOOLS_TAB, "section-external-tools-btn");
+    "data-subview": child.id,
+    onclick: () => switchSubNav(parentId, child.id),
+  }, child.label);
 }
 
 function sectionNav(className = "sections sections-side") {
   const side = className.includes("sections-side");
   const entries = visibleNavItems().map((item) => {
-    if (item.id === "tools" && side && !item.url) {
-      return h("div", { class: "section-group section-group-tools" },
-        sectionButton(item),
-        ...(session.section === "tools" ? [allToolsButton("所有工具"), externalToolsButton("外部工具")] : []));
-    }
-    if (item.id === "reflect" && side && !item.url && session.section === "reflect" && ["browse", "organize"].includes(session.view)) {
-      return h("div", { class: "section-group section-group-reflect" },
-        sectionButton(item),
-        h("div", { class: "section-subtabs side-periods" }, tabList("tabs tabs-side side-tabs")));
+    if (side && !item.url) {
+      const children = navChildren(item).filter((child) => !child.hidden);
+      const periods = item.id === "reflect" && session.section === "reflect" && ["browse", "organize"].includes(session.view);
+      if (children.length || periods) {
+        const groupClass = item.id === "tools"
+          ? "section-group-tools"
+          : item.id === "reflect" ? "section-group-reflect" : "section-group-children";
+        return h("div", { class: `section-group ${groupClass}` },
+          sectionButton(item),
+          children.map((child) => subNavButton(child, item.id)),
+          periods ? h("div", { class: "section-subtabs side-periods" }, tabList("tabs tabs-side side-tabs")) : null);
+      }
     }
     return sectionButton(item);
   });
@@ -992,15 +1013,37 @@ function sectionNav(className = "sections sections-side") {
 function switchSection(section, filter = "all") {
   if (!isVisibleNav(section)) return;
   const nextFilter = section === "tools" ? filter : "all";
-  if (section === session.section && nextFilter === session.categoryFilter && session.view === "browse") return;
+  if (section === session.section && !session.subSection && nextFilter === session.categoryFilter && session.view === "browse") return;
   confirmLeave(() => {
     session.section = section;
+    session.subSection = null;
     session.categoryFilter = nextFilter;
     session.view = "browse";
     session.editor = null;
     session.periodDraft = null;
     const next = structuredClone(state);
     next.lastSection = section;
+    next.lastSubSection = null;
+    persist(next);
+    render();
+  });
+}
+
+function switchSubNav(section, childId) {
+  if (!isVisibleNav(section)) return;
+  const child = findSubNav(section, childId);
+  if (!child || child.hidden) return;
+  if (section === session.section && childId === session.subSection && session.view === "browse") return;
+  confirmLeave(() => {
+    session.section = section;
+    session.subSection = childId;
+    session.categoryFilter = "all";
+    session.view = "browse";
+    session.editor = null;
+    session.periodDraft = null;
+    const next = structuredClone(state);
+    next.lastSection = section;
+    next.lastSubSection = childId;
     persist(next);
     render();
   });
@@ -1252,6 +1295,16 @@ function renderExternalToolsTab() {
   return renderEmbedPage("https://www.luliming.xyz/tools/", "外部工具", embedActions, "external-tools");
 }
 
+function renderNavChild(child) {
+  if (child.view === ALL_TOOLS_TAB) return renderEmbedPage("https://www.luliming.xyz/tools/", child.label);
+  if (child.view === EXTERNAL_TOOLS_TAB) {
+    return renderEmbedPage("https://www.luliming.xyz/tools/", child.label, embedActions, "external-tools");
+  }
+  if (child.type === "cards" && child.cards?.length) return renderCardsPage(child);
+  if (child.url) return renderEmbedPage(child.url, child.label, embedActions, `child-${child.color || "cyan"}`);
+  return null;
+}
+
 function renderExperience() {
   return renderEmbedPage("https://www.luliming.xyz/experience/latest", "经验沉淀");
 }
@@ -1304,7 +1357,7 @@ function renderToolGroup(category, nested = false) {
     items.length
       ? h("div", { class: "tool-grid" }, items.map(toolCard))
       : children.length
-        ? h("p", { class: "tool-empty" }, "工具在下面的二级分类里。")
+        ? null
         : h("p", { class: "tool-empty" }, "这一组还没有工具。"));
 }
 
@@ -1342,6 +1395,8 @@ function toolCard(tool) {
 }
 
 function renderBrowse() {
+  const child = activeSubNav();
+  if (child) return renderNavChild(child);
   const custom = findNavItem(session.section);
   if (custom?.type === "cards" && custom.cards?.length) return renderCardsPage(custom);
   if (custom?.url) return renderEmbedPage(custom.url, custom.label);
@@ -2066,6 +2121,47 @@ function confirmDeleteNav(item) {
   });
 }
 
+function updateNavChildren(parentId, mutator) {
+  const next = structuredClone(state);
+  const parent = next.navItems.find((entry) => entry.id === parentId);
+  if (!parent) return;
+  parent.children = normalizeNavChildren(mutator(navChildren(parent)));
+  if (session.section === parentId && session.subSection
+    && !parent.children.some((child) => child.id === session.subSection && !child.hidden)) {
+    session.subSection = null;
+    next.lastSubSection = null;
+  }
+  if (!persist(next)) return;
+  render();
+}
+
+function toggleNavChild(parentId, childId) {
+  updateNavChildren(parentId, (children) => children.map((child) =>
+    child.id === childId ? { ...child, hidden: !child.hidden } : child));
+}
+
+function moveNavChild(parentId, childId, delta) {
+  updateNavChildren(parentId, (children) => {
+    const items = [...children];
+    const from = items.findIndex((child) => child.id === childId);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= items.length) return items;
+    [items[from], items[to]] = [items[to], items[from]];
+    return items;
+  });
+}
+
+function confirmDeleteNavChild(parentId, child) {
+  if (!child) return;
+  openDialog({
+    message: `删除子导航「${child.label}」？可以随时用“恢复默认”找回内置子项。`,
+    confirmLabel: "删除",
+    cancelLabel: "取消",
+    tone: "danger",
+    onConfirm: () => updateNavChildren(parentId, (children) => children.filter((entry) => entry.id !== child.id)),
+  });
+}
+
 function openNavEditor(item = null) {
   const builtin = !!item && isBuiltinNav(item.id);
   const custom = !builtin;
@@ -2144,6 +2240,7 @@ function openNavEditor(item = null) {
         id: item?.id || `custom-${crypto.randomUUID()}`,
         label,
         hidden: item?.hidden || false,
+        children: navChildren(item),
       };
       if (custom) {
         if (typeSelect.value === "cards") {
@@ -2210,6 +2307,148 @@ function openNavEditor(item = null) {
   openFormDialog({ title: item ? "编辑导航" : "添加导航", form, confirmLabel: "保存" });
 }
 
+function openNavChildEditor(parent, item = null) {
+  if (!parent) return;
+  const labelInput = h("input", { type: "text", maxlength: "16", required: "required", value: item?.label || "" });
+  const hint = h("p", { class: "fine-print" }, "");
+
+  const colorSelect = h("select", {},
+    h("option", { value: "cyan" }, "青色"),
+    h("option", { value: "purple" }, "紫色"),
+    h("option", { value: "pink" }, "粉色"),
+    h("option", { value: "green" }, "绿色"));
+  colorSelect.value = normalizeNavColor(item?.color);
+
+  const typeSelect = h("select", {},
+    h("option", { value: "embed" }, "内嵌网页"),
+    h("option", { value: "cards" }, "网页卡片墙"),
+    h("option", { value: ALL_TOOLS_TAB }, "所有工具页"),
+    h("option", { value: EXTERNAL_TOOLS_TAB }, "外部工具页"));
+  typeSelect.value = item?.view || (item?.type === "cards" ? "cards" : "embed");
+
+  const urlInput = h("input", { type: "url", value: item?.url || "", placeholder: "https://example.com" });
+  const embedFields = h("div", { class: "nav-type-fields" },
+    h("label", { class: "field" }, h("span", {}, "网页地址"), urlInput));
+
+  const cardList = h("div", { class: "nav-card-list" });
+  const addCardRow = (card = {}) => {
+    const titleInput = h("input", { type: "text", maxlength: "20", value: card.title || "", placeholder: "每日英语" });
+    const cardUrlInput = h("input", { type: "url", value: card.url || "", placeholder: "https://example.com" });
+    const row = h("div", { class: "nav-card-row", dataset: { id: card.id || `card-${crypto.randomUUID()}` } },
+      h("label", { class: "field" }, h("span", {}, "卡片名称"), titleInput),
+      h("label", { class: "field" }, h("span", {}, "网页地址"), cardUrlInput),
+      h("button", {
+        type: "button",
+        class: "btn btn-small btn-danger",
+        onclick: () => {
+          if (cardList.children.length > 1) row.remove();
+          else {
+            titleInput.value = "";
+            cardUrlInput.value = "";
+          }
+        },
+      }, "删除"));
+    cardList.append(row);
+  };
+  const seedCards = Array.isArray(item?.cards) && item.cards.length ? item.cards : [{}];
+  seedCards.forEach(addCardRow);
+  const cardsFields = h("div", { class: "nav-type-fields" },
+    cardList,
+    h("button", {
+      type: "button",
+      class: "btn btn-small",
+      onclick: () => {
+        if (cardList.children.length >= 12) {
+          hint.textContent = "最多添加 12 张卡片。";
+          return;
+        }
+        hint.textContent = "";
+        addCardRow();
+      },
+    }, "添加卡片"),
+    h("p", { class: "fine-print" }, "每张卡片填一个标题和网址，最多 12 张。"));
+
+  const syncFields = () => {
+    embedFields.hidden = typeSelect.value !== "embed";
+    cardsFields.hidden = typeSelect.value !== "cards";
+  };
+  typeSelect.addEventListener("change", syncFields);
+  syncFields();
+
+  const form = h("form", {
+    id: "nav-editor-form",
+    class: "nav-form",
+    onsubmit: (event) => {
+      event.preventDefault();
+      hint.textContent = "";
+      const label = labelInput.value.trim();
+      if (!label) {
+        hint.textContent = "请填子导航名称。";
+        return;
+      }
+      const data = {
+        id: item?.id || `child-${crypto.randomUUID()}`,
+        label,
+        hidden: item?.hidden || false,
+        color: colorSelect.value,
+      };
+      if ([ALL_TOOLS_TAB, EXTERNAL_TOOLS_TAB].includes(typeSelect.value)) {
+        data.view = typeSelect.value;
+      } else if (typeSelect.value === "cards") {
+        const cards = [];
+        for (const row of cardList.children) {
+          const inputs = row.querySelectorAll("input");
+          const title = inputs[0].value.trim();
+          if (!title) {
+            hint.textContent = "请填每张卡片的名称。";
+            return;
+          }
+          const result = normalizeUrl(inputs[1].value);
+          if (!result.ok) {
+            hint.textContent = `卡片「${title}」：${result.message}`;
+            return;
+          }
+          cards.push({ id: row.dataset.id, title, url: result.url });
+        }
+        if (!cards.length) {
+          hint.textContent = "至少添加一张卡片。";
+          return;
+        }
+        data.type = "cards";
+        data.cards = cards;
+      } else {
+        const result = normalizeUrl(urlInput.value);
+        if (!result.ok) {
+          hint.textContent = result.message;
+          return;
+        }
+        data.type = "embed";
+        data.url = result.url;
+      }
+      const normalized = normalizeNavChildren([data])[0];
+      if (!normalized) {
+        hint.textContent = "这份子导航还不能保存。";
+        return;
+      }
+      updateNavChildren(parent.id, (children) => {
+        const next = [...children];
+        const index = next.findIndex((child) => child.id === normalized.id);
+        if (index >= 0) next[index] = normalized;
+        else next.push(normalized);
+        return next;
+      });
+      closeDialog();
+    },
+  },
+    h("label", { class: "field" }, h("span", {}, "子导航名称"), labelInput),
+    h("label", { class: "field" }, h("span", {}, "颜色"), colorSelect),
+    h("label", { class: "field" }, h("span", {}, "页面类型"), typeSelect),
+    embedFields,
+    cardsFields,
+    hint);
+  openFormDialog({ title: item ? "编辑子导航" : `添加子导航 · ${parent.label}`, form, confirmLabel: "保存" });
+}
+
 function resetNavItems() {
   openDialog({
     message: "恢复默认导航？自定义入口、网址修改和顺序都会回到初始状态。",
@@ -2220,7 +2459,9 @@ function resetNavItems() {
       const next = structuredClone(state);
       next.navItems = defaultState().navItems;
       session.section = "reflect";
+      session.subSection = null;
       next.lastSection = "reflect";
+      next.lastSubSection = null;
       session.view = "browse";
       session.editor = null;
       session.periodDraft = null;
@@ -2233,6 +2474,13 @@ function resetNavItems() {
   });
 }
 
+function navChildMeta(child) {
+  if (child.view === ALL_TOOLS_TAB) return "所有工具页";
+  if (child.view === EXTERNAL_TOOLS_TAB) return "外部工具页";
+  if (child.type === "cards") return `${child.cards?.length || 0} 张网页卡片`;
+  return clampText(child.url || "", 42);
+}
+
 function navPanel() {
   const items = navItems();
   const rows = h("ul", { class: "rows nav-rows" }, items.map((item, index) => {
@@ -2240,21 +2488,38 @@ function navPanel() {
     const meta = item.type === "cards"
       ? `${item.cards?.length || 0} 张网页卡片`
       : item.url ? clampText(item.url, 42) : builtin ? "内置分区" : "";
-    return h("li", { class: `manage-row nav-row${item.hidden ? " is-hidden" : ""}` },
-      h("span", { class: "manage-row-mark", "aria-hidden": "true" }, builtin ? "◆" : "↗"),
-      h("div", { class: "manage-row-main" },
-        h("span", { class: "manage-row-name" }, item.label),
-        h("span", { class: "manage-row-meta" }, meta)),
-      h("div", { class: "row-actions nav-actions" },
-        h("button", { type: "button", class: "btn btn-small", disabled: index === 0, onclick: () => moveNavItem(item.id, -1) }, "↑"),
-        h("button", { type: "button", class: "btn btn-small", disabled: index === items.length - 1, onclick: () => moveNavItem(item.id, 1) }, "↓"),
-        h("button", { type: "button", class: "btn btn-small", onclick: () => openNavEditor(item) }, "编辑"),
-        h("button", { type: "button", class: "btn btn-small", onclick: () => toggleNavItem(item.id) }, item.hidden ? "显示" : "隐藏"),
-        h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteNav(item) }, "删除")));
+    const children = navChildren(item);
+    const childRows = h("ul", { class: "rows nav-subrows" }, children.map((child, childIndex) =>
+      h("li", { class: `manage-row nav-row nav-subrow${child.hidden ? " is-hidden" : ""}` },
+        h("span", { class: `nav-color-dot color-${child.color || "cyan"}`, "aria-hidden": "true" }),
+        h("div", { class: "manage-row-main" },
+          h("span", { class: "manage-row-name" }, child.label),
+          h("span", { class: "manage-row-meta" }, navChildMeta(child))),
+        h("div", { class: "row-actions nav-actions" },
+          h("button", { type: "button", class: "btn btn-small", disabled: childIndex === 0, onclick: () => moveNavChild(item.id, child.id, -1) }, "↑"),
+          h("button", { type: "button", class: "btn btn-small", disabled: childIndex === children.length - 1, onclick: () => moveNavChild(item.id, child.id, 1) }, "↓"),
+          h("button", { type: "button", class: "btn btn-small", onclick: () => openNavChildEditor(item, child) }, "编辑"),
+          h("button", { type: "button", class: "btn btn-small", onclick: () => toggleNavChild(item.id, child.id) }, child.hidden ? "显示" : "隐藏"),
+          h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteNavChild(item.id, child) }, "删除")))));
+    return h("li", { class: `nav-item${item.hidden ? " is-hidden" : ""}` },
+      h("div", { class: "manage-row nav-row" },
+        h("span", { class: "manage-row-mark", "aria-hidden": "true" }, builtin ? "◆" : "↗"),
+        h("div", { class: "manage-row-main" },
+          h("span", { class: "manage-row-name" }, item.label),
+          h("span", { class: "manage-row-meta" }, meta)),
+        h("div", { class: "row-actions nav-actions" },
+          h("button", { type: "button", class: "btn btn-small", disabled: index === 0, onclick: () => moveNavItem(item.id, -1) }, "↑"),
+          h("button", { type: "button", class: "btn btn-small", disabled: index === items.length - 1, onclick: () => moveNavItem(item.id, 1) }, "↓"),
+          h("button", { type: "button", class: "btn btn-small", onclick: () => openNavEditor(item) }, "编辑"),
+          h("button", { type: "button", class: "btn btn-small", onclick: () => toggleNavItem(item.id) }, item.hidden ? "显示" : "隐藏"),
+          h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteNav(item) }, "删除"))),
+      childRows,
+      h("div", { class: "nav-sub-actions" },
+        h("button", { type: "button", class: "btn btn-small", onclick: () => openNavChildEditor(item) }, "添加子导航")));
   }));
   return h("section", { class: "panel" },
     h("h2", { class: "panel-title" }, "左侧导航"),
-    h("p", { class: "fine-print" }, "每一项都可以改名、设置网址、调整顺序、隐藏或删除。内置分区留空网址时使用原页面；网页卡片墙会把多个网页并排展示。"),
+    h("p", { class: "fine-print" }, "一级导航和子导航都可以改名、设置网址、调整顺序、隐藏或删除。子导航支持内嵌网页、网页卡片墙和内置工具页，并用颜色区分。"),
     rows,
     h("div", { class: "choice-row" },
       h("button", { type: "button", class: "btn", onclick: () => openNavEditor() }, "添加导航"),
@@ -2526,6 +2791,7 @@ function importBackup(file) {
         }
         session.unreadable = false;
         session.section = savedSection();
+        restoreSubSection();
         session.tab = state.openByTime ? tabForTime(state.periods, new Date()) : state.lastTab;
         session.view = state.seenCover ? "browse" : "cover";
         session.editor = null;
@@ -2617,7 +2883,8 @@ function render() {
           : session.view === "settings"
             ? renderSettings()
             : renderBrowse();
-  const embedActive = (session.section === "tools" && [ALL_TOOLS_TAB, EXTERNAL_TOOLS_TAB].includes(session.categoryFilter))
+  const embedActive = Boolean(activeSubNav())
+    || (session.section === "tools" && [ALL_TOOLS_TAB, EXTERNAL_TOOLS_TAB].includes(session.categoryFilter))
     || session.section === "experience"
     || session.section === "blog"
     || session.section === "goals";
@@ -2629,7 +2896,7 @@ function render() {
   root.replaceChildren(...(dialog ? [shell, dialog] : [shell]));
   syncLayoutSheet();
   if (session.view === "edit" && session.editor?.kind === "embed") updateEmbedPreview();
-  const viewKey = `${session.view}:${session.section}:${session.tab}:${session.editor?.kind || ""}:${session.editor?.id || ""}:${session.editor?.preview ? 1 : 0}`;
+  const viewKey = `${session.view}:${session.section}:${session.subSection || ""}:${session.tab}:${session.editor?.kind || ""}:${session.editor?.id || ""}:${session.editor?.preview ? 1 : 0}`;
   if (viewKey !== session.lastViewKey) {
     session.lastViewKey = viewKey;
     window.scrollTo(0, 0);

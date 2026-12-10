@@ -130,6 +130,46 @@ test("builtin nav items can link to a URL and deleted entries stay deleted", () 
   assert.deepEqual(deleted.state.navItems.map((item) => item.id), ["tools"]);
 });
 
+test("nav children migrate, keep edits and allow deletions", () => {
+  const defaults = defaultState();
+  const defaultTools = defaults.navItems.find((item) => item.id === "tools");
+  assert.deepEqual(defaultTools.children.map((child) => child.id), ["all-tools", "external-tools"]);
+  assert.equal(defaultTools.children[1].color, "purple");
+
+  const legacy = parseStored(JSON.stringify({
+    ...defaults,
+    navItems: [{ id: "tools", label: "我的工具", hidden: false }],
+  }));
+  assert.deepEqual(legacy.state.navItems[0].children.map((child) => child.id), ["all-tools", "external-tools"]);
+
+  const edited = parseStored(JSON.stringify({
+    ...defaults,
+    lastSection: "tools",
+    lastSubSection: "external-tools",
+    navItems: [{
+      id: "tools",
+      label: "我的工具",
+      hidden: false,
+      children: [
+        { id: "all-tools", label: "工具总览", view: "all-tools", hidden: false, color: "green" },
+        { id: "help", label: "帮助中心", url: "example.com", hidden: false, color: "purple" },
+      ],
+    }],
+  }));
+  const tools = edited.state.navItems[0];
+  assert.deepEqual(tools.children.map((child) => child.id), ["all-tools", "help"]);
+  assert.equal(tools.children[0].label, "工具总览");
+  assert.equal(tools.children[0].color, "green");
+  assert.equal(tools.children[1].url, "https://example.com");
+  assert.equal(edited.state.lastSubSection, null);
+
+  const cleared = parseStored(JSON.stringify({
+    ...defaults,
+    navItems: [{ id: "tools", label: "我的工具", hidden: false, children: [] }],
+  }));
+  assert.deepEqual(cleared.state.navItems[0].children, []);
+});
+
 test("custom periods stay in morning, noon, evening order around midnight", () => {
   const periods = {
     morning: { start: "22:00" },

@@ -8,7 +8,13 @@ export const TABS = [
 const TAB_IDS = TABS.filter((tab) => !tab.special).map((tab) => tab.id);
 const HEIGHTS = ["fit", "half", "tall"];
 const NAV_CARD_MAX = 12;
+const NAV_CHILD_MAX = 12;
+const NAV_COLORS = ["cyan", "purple", "pink", "green"];
 const LEGACY_REFLECT_LABEL = "\u6bcf\u65e5\u4e09\u770b";
+const DEFAULT_TOOL_CHILDREN = [
+  { id: "all-tools", label: "所有工具", view: "all-tools", hidden: false, color: "cyan" },
+  { id: "external-tools", label: "外部工具", view: "external-tools", hidden: false, color: "purple" },
+];
 
 export const BUILTIN_SECTIONS = [
   { id: "tools", label: "我的工具" },
@@ -24,8 +30,13 @@ export function defaultState() {
     openByTime: true,
     theme: "cyber",
     lastSection: "reflect",
+    lastSubSection: null,
     lastTab: "morning",
-    navItems: BUILTIN_SECTIONS.map((item) => ({ ...item, hidden: false })),
+    navItems: BUILTIN_SECTIONS.map((item) => ({
+      ...item,
+      hidden: false,
+      children: item.id === "tools" ? DEFAULT_TOOL_CHILDREN.map((child) => ({ ...child })) : [],
+    })),
     seenCover: false,
     periods: {
       morning: { start: "05:00" },
@@ -81,6 +92,44 @@ export function normalizeNavCard(value) {
   return { id, title, url: url.url };
 }
 
+export function normalizeNavColor(value) {
+  return NAV_COLORS.includes(value) ? value : "cyan";
+}
+
+export function normalizeNavChildren(value) {
+  if (!Array.isArray(value)) return [];
+  const result = [];
+  const seen = new Set();
+  for (const entry of value.slice(0, NAV_CHILD_MAX)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const id = typeof entry.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(entry.id) ? entry.id : "";
+    const label = typeof entry.label === "string" ? entry.label.trim().slice(0, 16) : "";
+    if (!id || !label || seen.has(id)) continue;
+    const hidden = entry.hidden === true;
+    const color = normalizeNavColor(entry.color);
+    const view = entry.view === "all-tools" || entry.view === "external-tools" ? entry.view : "";
+    if (view) {
+      seen.add(id);
+      result.push({ id, label, hidden, view, color });
+      continue;
+    }
+    if (entry.type === "cards") {
+      const cards = Array.isArray(entry.cards)
+        ? entry.cards.slice(0, NAV_CARD_MAX).map(normalizeNavCard).filter(Boolean)
+        : [];
+      if (!cards.length) continue;
+      seen.add(id);
+      result.push({ id, label, hidden, type: "cards", cards, color });
+      continue;
+    }
+    const url = normalizeUrl(typeof entry.url === "string" ? entry.url : "");
+    if (!url.ok) continue;
+    seen.add(id);
+    result.push({ id, label, hidden, type: "embed", url: url.url, color });
+  }
+  return result;
+}
+
 export function normalizeNavItem(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const id = typeof value.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.id) ? value.id : "";
@@ -89,21 +138,26 @@ export function normalizeNavItem(value) {
   const hidden = value.hidden === true;
   const rawUrl = typeof value.url === "string" ? value.url.trim() : "";
   const urlResult = rawUrl ? normalizeUrl(rawUrl) : null;
-  if (BUILTIN_SECTIONS.some((item) => item.id === id)) {
+  const builtin = BUILTIN_SECTIONS.some((item) => item.id === id);
+  const childrenSource = Array.isArray(value.children)
+    ? value.children
+    : builtin && id === "tools" ? DEFAULT_TOOL_CHILDREN : [];
+  const children = normalizeNavChildren(childrenSource);
+  if (builtin) {
     const migrated = id === "reflect" && label === LEGACY_REFLECT_LABEL ? "每日三省" : label;
-    if (urlResult?.ok) return { id, label: migrated, hidden, type: "embed", url: urlResult.url };
-    return { id, label: migrated, hidden };
+    if (urlResult?.ok) return { id, label: migrated, hidden, type: "embed", url: urlResult.url, children };
+    return { id, label: migrated, hidden, children };
   }
   if (value.type === "cards") {
     const cards = Array.isArray(value.cards)
       ? value.cards.slice(0, NAV_CARD_MAX).map(normalizeNavCard).filter(Boolean)
       : [];
     if (!cards.length) return null;
-    return { id, label, hidden, type: "cards", cards };
+    return { id, label, hidden, type: "cards", cards, children };
   }
   const url = normalizeUrl(typeof value.url === "string" ? value.url : "");
   if (!url.ok) return null;
-  return { id, label, url: url.url, hidden, type: "embed" };
+  return { id, label, url: url.url, hidden, type: "embed", children };
 }
 
 export function normalizeNavItems(value) {
@@ -401,6 +455,9 @@ export function parseStored(text) {
   state.navItems = normalizeNavItems(data.navItems);
   const visibleNavIds = state.navItems.filter((item) => !item.hidden).map((item) => item.id);
   state.lastSection = visibleNavIds.includes(data.lastSection) ? data.lastSection : (visibleNavIds[0] || "reflect");
+  const activeParent = state.navItems.find((item) => item.id === state.lastSection);
+  const visibleChildIds = (activeParent?.children || []).filter((item) => !item.hidden).map((item) => item.id);
+  state.lastSubSection = visibleChildIds.includes(data.lastSubSection) ? data.lastSubSection : null;
   state.lastTab = TAB_IDS.includes(data.lastTab) ? data.lastTab : "morning";
   const blocks = [];
   for (const id of TAB_IDS) {
