@@ -1177,16 +1177,33 @@ function toolContext() {
   if (child?.view === MY_TOOLS_VIEW) {
     return {
       child,
+      navItem: null,
       label: child.label,
+      color: child.color || "cyan",
       tools: Array.isArray(child.tools) ? child.tools : [],
       categories: Array.isArray(child.categories) && child.categories.length
         ? child.categories
         : defaultState().categories,
     };
   }
+  const navItem = findNavItem(session.section);
+  if (navItem?.view === MY_TOOLS_VIEW) {
+    return {
+      child: null,
+      navItem,
+      label: navItem.label,
+      color: navItem.color || "cyan",
+      tools: Array.isArray(navItem.tools) ? navItem.tools : [],
+      categories: Array.isArray(navItem.categories) && navItem.categories.length
+        ? navItem.categories
+        : defaultState().categories,
+    };
+  }
   return {
     child: null,
+    navItem: null,
     label: "我的工具",
+    color: "cyan",
     tools: state.tools || [],
     categories: state.categories?.length ? state.categories : defaultState().categories,
   };
@@ -1194,6 +1211,10 @@ function toolContext() {
 
 function isMyToolsChildView() {
   return activeSubNav()?.view === MY_TOOLS_VIEW;
+}
+
+function isMyToolsNavView() {
+  return findNavItem(session.section)?.view === MY_TOOLS_VIEW;
 }
 
 function myToolsBrowseActions() {
@@ -1216,6 +1237,20 @@ function saveToolContext(tools, categories) {
     target.tools = tools;
     target.categories = categories;
     parent.children = normalizeNavChildren(parent.children);
+    return persist(next);
+  }
+  if (context.navItem) {
+    const index = next.navItems.findIndex((item) => item.id === context.navItem.id);
+    if (index < 0) {
+      session.notice = "这一页已经不存在了，保存失败。";
+      return false;
+    }
+    const normalized = normalizeNavItem({ ...next.navItems[index], tools, categories });
+    if (!normalized) {
+      session.notice = "这一页已经不存在了，保存失败。";
+      return false;
+    }
+    next.navItems[index] = normalized;
     return persist(next);
   }
   next.tools = tools;
@@ -1383,7 +1418,8 @@ function renderTools(context = toolContext()) {
   const shown = visibleCategories();
   const topShown = shown.filter((category) => !category.parentId);
   const standalone = shown.filter((category) => category.parentId && !topShown.some((top) => top.id === category.parentId));
-  const manageLabel = context.child ? "整理这一页" : "管理工具";
+  const custom = Boolean(context.child || context.navItem);
+  const manageLabel = custom ? "整理这一页" : "管理工具";
   const sections = tools.length
     ? [
         ...topShown.map((top) => renderToolSection(top, shown.filter((category) => category.parentId === top.id))),
@@ -1395,13 +1431,13 @@ function renderTools(context = toolContext()) {
           "到",
           h("button", { type: "button", class: "inline-action", onclick: goOrganize }, manageLabel),
           "里可以新增分类、添加网址或上传 HTML。"))];
-  const actions = context.child ? myToolsBrowseActions() : browseActions();
+  const actions = custom ? myToolsBrowseActions() : browseActions();
   return h("div", { class: "app" },
     sidebar({ actions, tabs: false }),
     chrome({ actions }),
     h("main", {
-      class: context.child
-        ? `stage stage-tools tool-themed color-${context.child.color || "cyan"}`
+      class: custom
+        ? `stage stage-tools tool-themed color-${context.color || "cyan"}`
         : "stage stage-tools",
       id: "content",
       tabindex: "-1",
@@ -1466,6 +1502,7 @@ function renderBrowse() {
   if (child) return renderNavChild(child);
   const custom = findNavItem(session.section);
   if (custom?.type === "cards" && custom.cards?.length) return renderCardsPage(custom);
+  if (custom?.view === MY_TOOLS_VIEW) return renderTools(toolContext());
   if (custom?.url) return renderEmbedPage(custom.url, custom.label);
   if (session.section === "tools") return renderTools();
   if (session.section === "experience") return renderExperience();
@@ -1491,6 +1528,7 @@ function renderBrowse() {
 
 function renderToolsManage(context = toolContext()) {
   const tools = context.tools;
+  const custom = Boolean(context.child || context.navItem);
   const categoryRow = (category, child = false) => h("li", { class: child ? "manage-row is-child" : "manage-row" },
     h("span", { class: "manage-row-mark", "aria-hidden": "true" }, child ? "↳" : "◆"),
     h("div", { class: "manage-row-main" },
@@ -1513,7 +1551,7 @@ function renderToolsManage(context = toolContext()) {
     h("div", { class: "row-actions" },
       h("button", { type: "button", class: "btn btn-small", onclick: () => openToolEditor(tool) }, "编辑"),
       h("button", { type: "button", class: "btn btn-small btn-danger", onclick: () => confirmDeleteTool(tool) }, "删除"))));
-  const title = context.child ? `整理 · ${context.label}` : "整理 · 我的工具";
+  const title = custom ? `整理 · ${context.label}` : "整理 · 我的工具";
   const actions = organizeActions();
   return h("div", { class: "app" },
     sidebar({ title, actions, tabs: false }),
@@ -1522,7 +1560,7 @@ function renderToolsManage(context = toolContext()) {
       notice(),
       h("div", { class: "tool-manage-intro" },
         h("h1", { class: "kicker" }, "管理工具"),
-        h("p", { class: "fine-print" }, context.child
+        h("p", { class: "fine-print" }, custom
           ? "这里只管理这一页的分类和工具，和全局「我的工具」互不影响。"
           : "分类和工具都在这里集中管理，新增与编辑会直接弹出表单。")),
       h("div", { class: "add-row" },
@@ -1544,7 +1582,7 @@ function renderToolsManage(context = toolContext()) {
 }
 
 function renderOrganize() {
-  if (isMyToolsChildView()) return renderToolsManage();
+  if (isMyToolsChildView() || isMyToolsNavView()) return renderToolsManage();
   if (session.section === "tools") return renderToolsManage();
   const meta = tabMeta(session.tab);
   const blocks = state.tabs[session.tab].blocks;
@@ -2236,8 +2274,9 @@ function openNavEditor(item = null) {
 
   const typeSelect = h("select", {},
     h("option", { value: "embed" }, "内嵌网页"),
-    h("option", { value: "cards" }, "网页卡片墙"));
-  typeSelect.value = item?.type === "cards" ? "cards" : "embed";
+    h("option", { value: "cards" }, "网页卡片墙"),
+    h("option", { value: MY_TOOLS_VIEW }, "我的工具页"));
+  typeSelect.value = item?.view || (item?.type === "cards" ? "cards" : "embed");
 
   const urlInput = h("input", { type: "url", value: item?.url || "", placeholder: "https://example.com" });
   const embedFields = h("div", { class: "nav-type-fields" },
@@ -2309,7 +2348,11 @@ function openNavEditor(item = null) {
         children: navChildren(item),
       };
       if (custom) {
-        if (typeSelect.value === "cards") {
+        if (typeSelect.value === MY_TOOLS_VIEW) {
+          data.view = MY_TOOLS_VIEW;
+          data.categories = item?.categories || defaultState().categories;
+          data.tools = item?.tools || [];
+        } else if (typeSelect.value === "cards") {
           const cards = [];
           for (const row of cardList.children) {
             const inputs = row.querySelectorAll("input");
@@ -2559,9 +2602,11 @@ function navPanel() {
   const items = navItems();
   const rows = h("ul", { class: "rows nav-rows" }, items.map((item, index) => {
     const builtin = isBuiltinNav(item.id);
-    const meta = item.type === "cards"
-      ? `${item.cards?.length || 0} 张网页卡片`
-      : item.url ? clampText(item.url, 42) : builtin ? "内置分区" : "";
+    const meta = item.view === MY_TOOLS_VIEW
+      ? `我的工具页 · ${Array.isArray(item.tools) ? item.tools.length : 0} 个工具`
+      : item.type === "cards"
+        ? `${item.cards?.length || 0} 张网页卡片`
+        : item.url ? clampText(item.url, 42) : builtin ? "内置分区" : "";
     const children = navChildren(item);
     const childRows = h("ul", { class: "rows nav-subrows" }, children.map((child, childIndex) =>
       h("li", { class: `manage-row nav-row nav-subrow${child.hidden ? " is-hidden" : ""}` },
@@ -2602,8 +2647,8 @@ function navPanel() {
 
 function renderSettings() {
   const draft = session.periodDraft;
-  const myToolsChild = activeSubNav()?.view === MY_TOOLS_VIEW;
-  const canOrganize = myToolsChild || session.section === "tools" || session.section === "reflect";
+  const customTools = isMyToolsChildView() || isMyToolsNavView();
+  const canOrganize = customTools || session.section === "tools" || session.section === "reflect";
   const hint = h("p", { class: "fine-print", id: "period-hint" }, periodHint(draft));
   const error = h("p", { class: "fine-print", id: "period-error" });
   const themeOption = (id, name, desc) => h("button", {
@@ -2652,7 +2697,7 @@ function renderSettings() {
       canOrganize
         ? h("section", { class: "panel" },
           h("h2", { class: "panel-title" }, "整理"),
-          h("p", { class: "fine-print" }, myToolsChild
+          h("p", { class: "fine-print" }, customTools
             ? "只管理这一页的分类和工具，和全局「我的工具」互不影响。"
             : session.section === "tools"
               ? "分类和工具都在这里集中管理。"
@@ -2661,7 +2706,7 @@ function renderSettings() {
             type: "button",
             class: "btn",
             onclick: () => confirmLeave(goOrganize),
-          }, myToolsChild ? "整理这页工具" : session.section === "tools" ? "管理工具" : "整理这一页"))
+          }, customTools ? "整理这页工具" : session.section === "tools" ? "管理工具" : "整理这一页"))
         : null,
       navPanel(),
       h("section", { class: "panel" },

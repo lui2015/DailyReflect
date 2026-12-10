@@ -199,6 +199,16 @@ export function normalizeNavItem(value) {
     if (!cards.length) return null;
     return { id, label, hidden, type: "cards", cards, children };
   }
+  if (value.view === MY_TOOLS_VIEW) {
+    return {
+      id,
+      label,
+      hidden,
+      view: MY_TOOLS_VIEW,
+      children,
+      ...normalizeMyToolsData(value.categories, value.tools),
+    };
+  }
   const url = normalizeUrl(typeof value.url === "string" ? value.url : "");
   if (!url.ok) return null;
   return { id, label, url: url.url, hidden, type: "embed", children };

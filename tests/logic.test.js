@@ -239,6 +239,37 @@ test("my tools child keeps its own categories and tools without touching global 
   assert.equal(stored.state.lastSubSection, "native");
 });
 
+test("custom top-level my tools nav keeps isolated content", () => {
+  const categories = [{ id: "study", name: "学习工具", parentId: "" }];
+  const tools = [{
+    id: "study-tool",
+    name: "学习工具",
+    type: "link",
+    url: "https://study.example.com",
+    categoryId: "study",
+    iconId: "",
+  }];
+  const stored = parseStored(JSON.stringify({
+    ...defaultState(),
+    tools: [{ id: "global", name: "全局工具", type: "link", url: "https://global.example.com", categoryId: "default", iconId: "" }],
+    navItems: [{
+      id: "study-tools",
+      label: "学习工具页",
+      hidden: false,
+      view: MY_TOOLS_VIEW,
+      categories,
+      tools,
+    }],
+  }));
+  assert.equal(stored.ok, true);
+  const item = stored.state.navItems[0];
+  assert.equal(item.view, MY_TOOLS_VIEW);
+  assert.deepEqual(item.categories, categories);
+  assert.deepEqual(item.tools, tools);
+  assert.equal(stored.state.tools.length, 1);
+  assert.equal(stored.state.tools[0].id, "global");
+});
+
 test("custom periods stay in morning, noon, evening order around midnight", () => {
   const periods = {
     morning: { start: "22:00" },
