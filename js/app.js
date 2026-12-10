@@ -1400,7 +1400,13 @@ function renderTools(context = toolContext()) {
   return h("div", { class: "app" },
     sidebar({ actions, tabs: false }),
     chrome({ actions }),
-    h("main", { class: "stage stage-tools", id: "content", tabindex: "-1" },
+    h("main", {
+      class: context.child
+        ? `stage stage-tools tool-themed color-${context.child.color || "cyan"}`
+        : "stage stage-tools",
+      id: "content",
+      tabindex: "-1",
+    },
       notice(),
       categoryTabs(tools, filterCategories, context.child
         ? h("button", { type: "button", class: "btn btn-small tools-manage-btn", onclick: goOrganize }, "整理这一页")
