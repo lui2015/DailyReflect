@@ -12,7 +12,8 @@ const NAV_CHILD_MAX = 12;
 const NAV_COLORS = ["cyan", "purple", "pink", "green"];
 export const MY_TOOLS_VIEW = "my-tools";
 const NAV_CHILD_VIEWS = ["all-tools", "external-tools", MY_TOOLS_VIEW];
-const LEGACY_REFLECT_LABEL = "\u6bcf\u65e5\u4e09\u770b";
+const REFLECT_LABEL = "每日三看";
+const LEGACY_REFLECT_LABELS = ["\u6bcf\u65e5\u4e09\u770b", "每日三省"];
 const DEFAULT_TOOL_CHILDREN = [
   { id: "all-tools", label: "所有工具", view: "all-tools", hidden: false, color: "cyan" },
   { id: "external-tools", label: "外部工具", view: "external-tools", hidden: false, color: "purple" },
@@ -20,7 +21,7 @@ const DEFAULT_TOOL_CHILDREN = [
 
 export const BUILTIN_SECTIONS = [
   { id: "tools", label: "我的工具" },
-  { id: "reflect", label: "每日三省" },
+  { id: "reflect", label: REFLECT_LABEL },
   { id: "experience", label: "经验沉淀" },
   { id: "blog", label: "我的博客" },
   { id: "goals", label: "目标管理" },
@@ -190,7 +191,7 @@ export function normalizeNavItem(value) {
     : builtin && id === "tools" ? DEFAULT_TOOL_CHILDREN : [];
   const children = normalizeNavChildren(childrenSource);
   if (builtin) {
-    const migrated = id === "reflect" && label === LEGACY_REFLECT_LABEL ? "每日三省" : label;
+    const migrated = id === "reflect" && LEGACY_REFLECT_LABELS.includes(label) ? REFLECT_LABEL : label;
     if (urlResult?.ok) return { id, label: migrated, hidden, color, type: "embed", url: urlResult.url, children };
     return { id, label: migrated, hidden, color, children };
   }
