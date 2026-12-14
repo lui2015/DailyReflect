@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { execFileSync } = require("node:child_process");
 const express = require("express");
 const Database = require("better-sqlite3");
 const bcrypt = require("bcryptjs");
@@ -26,6 +27,25 @@ const ICON_TYPES = {
   "image/webp": "webp",
   "image/gif": "gif",
 };
+const COS_PYTHON = process.env.COS_PYTHON || "/opt/experience/backend/.venv/bin/python";
+const COS_HELPER = process.env.COS_UPLOAD_HELPER || path.join(__dirname, "scripts", "cos_upload.py");
+
+function runCosHelper(args, input) {
+  if (process.env.COS_ENABLED === "false") return null;
+  try {
+    const out = execFileSync(COS_PYTHON, [COS_HELPER, ...args], {
+      input: input || Buffer.alloc(0),
+      encoding: "utf8",
+      maxBuffer: 1024 * 1024,
+    });
+    const result = JSON.parse(out);
+    if (!result.ok) throw new Error(result.error || "COS helper failed");
+    return result;
+  } catch (e) {
+    console.error("COS helper failed:", e.message);
+    return null;
+  }
+}
 fs.mkdirSync(TOOLS_DIR, { recursive: true });
 fs.mkdirSync(ICONS_DIR, { recursive: true });
 const db = new Database(path.join(DATA_DIR, "dailyreflect.db"));
@@ -197,8 +217,16 @@ app.post("/api/tools/upload", requireAuth, (req, res) => {
   try { buffer = Buffer.from(match[2], "base64"); } catch { return fail(res, 400, "文件解码失败"); }
   if (!buffer.length || buffer.length > 2 * 1024 * 1024) return fail(res, 400, "文件需在 2MB 以内");
   const id = crypto.randomBytes(12).toString("hex");
-  fs.writeFileSync(path.join(TOOLS_DIR, `${id}.html`), buffer);
-  res.json({ ok: true, id, url: `/DailyReflect/api/tools/file/${id}` });
+  const key = `dailyreflect/tools/${id}.html`;
+  const cosResult = runCosHelper([key], buffer);
+  let url;
+  if (cosResult?.url) {
+    url = cosResult.url;
+  } else {
+    fs.writeFileSync(path.join(TOOLS_DIR, `${id}.html`), buffer);
+    url = `/DailyReflect/api/tools/file/${id}`;
+  }
+  res.json({ ok: true, id, url });
 });
 
 app.get("/api/tools/file/:id", requireAuth, (req, res) => {
@@ -230,8 +258,16 @@ app.post("/api/tools/icon/upload", requireAuth, (req, res) => {
   try { buffer = Buffer.from(match[2], "base64"); } catch { return fail(res, 400, "图标解码失败"); }
   if (!buffer.length || buffer.length > 1024 * 1024) return fail(res, 400, "图标需在 1MB 以内");
   const id = crypto.randomBytes(12).toString("hex");
-  fs.writeFileSync(path.join(ICONS_DIR, `${id}.${ext}`), buffer);
-  res.json({ ok: true, id, url: `/DailyReflect/api/tools/icon/${id}` });
+  const key = `dailyreflect/icons/${id}.${ext}`;
+  const cosResult = runCosHelper([key], buffer);
+  let url;
+  if (cosResult?.url) {
+    url = cosResult.url;
+  } else {
+    fs.writeFileSync(path.join(ICONS_DIR, `${id}.${ext}`), buffer);
+    url = `/DailyReflect/api/tools/icon/${id}`;
+  }
+  res.json({ ok: true, id, url });
 });
 
 app.get("/api/tools/icon/:id", requireAuth, (req, res) => {
@@ -251,6 +287,7 @@ app.delete("/api/tools/icon/:id", requireAuth, (req, res) => {
   for (const ext of Object.values(ICON_TYPES)) {
     const file = path.join(ICONS_DIR, `${id}.${ext}`);
     if (fs.existsSync(file)) fs.unlinkSync(file);
+    runCosHelper(["--delete", `dailyreflect/icons/${id}.${ext}`]);
   }
   res.json({ ok: true });
 });
