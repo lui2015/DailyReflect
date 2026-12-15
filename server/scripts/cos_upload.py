@@ -2,8 +2,10 @@
 """Generic COS object helper used by Node services on Lighthouse.
 
 Credentials are read only from the server-local .env file.  Usage:
-  cos_upload.py <key>                 upload stdin to COS, print JSON with url
+  cos_upload.py <key>                 upload stdin to COS with public-read ACL
+  cos_upload.py --private <key>       upload stdin to COS with private ACL
   cos_upload.py --delete <key>        delete one COS object
+  cos_upload.py --get <key>           write one COS object body to stdout
 """
 
 from __future__ import annotations
@@ -73,6 +75,19 @@ def validate_key(key: str) -> str:
     return key
 
 
+def object_body(client, bucket: str, key: str) -> bytes:
+    body = client.get_object(Bucket=bucket, Key=key)["Body"]
+    if hasattr(body, "read"):
+        chunks = []
+        while True:
+            part = body.read(1024 * 1024)
+            if not part:
+                break
+            chunks.append(part.encode() if isinstance(part, str) else bytes(part))
+        return b"".join(chunks)
+    raise RuntimeError("unsupported COS response body")
+
+
 def main() -> None:
     args = sys.argv[1:]
     client, bucket, region = get_client()
@@ -83,9 +98,20 @@ def main() -> None:
         print(json.dumps({"ok": True, "deleted": key}, ensure_ascii=False))
         return
 
-    if len(args) != 1:
-        raise RuntimeError("usage: cos_upload.py <key> | --delete <key>")
-    key = validate_key(args[0])
+    if len(args) == 2 and args[0] == "--get":
+        key = validate_key(args[1])
+        sys.stdout.buffer.write(object_body(client, bucket, key))
+        return
+
+    if len(args) == 2 and args[0] == "--private":
+        key = validate_key(args[1])
+        acl = "private"
+    elif len(args) == 1:
+        key = validate_key(args[0])
+        acl = "public-read"
+    else:
+        raise RuntimeError("usage: cos_upload.py [--private] <key> | --delete <key> | --get <key>")
+
     data = sys.stdin.buffer.read()
     if not data:
         raise RuntimeError("empty upload body")
@@ -96,7 +122,7 @@ def main() -> None:
         Body=data,
         Key=key,
         ContentType=content_type,
-        ACL="public-read",
+        ACL=acl,
     )
     url = f"https://{bucket}.cos.{region}.myqcloud.com/{key}"
     print(json.dumps({"ok": True, "url": url, "key": key, "size": len(data)}, ensure_ascii=False))

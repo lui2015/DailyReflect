@@ -46,6 +46,17 @@ function runCosHelper(args, input) {
     return null;
   }
 }
+
+function readCosObject(key) {
+  try {
+    return execFileSync(COS_PYTHON, [COS_HELPER, "--get", key], {
+      timeout: 30000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+  } catch {
+    return null;
+  }
+}
 fs.mkdirSync(TOOLS_DIR, { recursive: true });
 fs.mkdirSync(ICONS_DIR, { recursive: true });
 const db = new Database(path.join(DATA_DIR, "dailyreflect.db"));
@@ -232,11 +243,15 @@ app.post("/api/tools/upload", requireAuth, (req, res) => {
 app.get("/api/tools/file/:id", requireAuth, (req, res) => {
   const id = req.params.id;
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return fail(res, 400, "文件编号不合法");
-  const file = path.join(TOOLS_DIR, `${id}.html`);
-  if (!fs.existsSync(file)) return fail(res, 404, "文件不存在");
+  let bytes = readCosObject(`dailyreflect/tools/${id}.html`);
+  if (!bytes) {
+    const file = path.join(TOOLS_DIR, `${id}.html`);
+    if (!fs.existsSync(file)) return fail(res, 404, "文件不存在");
+    bytes = fs.readFileSync(file);
+  }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache");
-  res.sendFile(file);
+  res.send(bytes);
 });
 
 app.delete("/api/tools/file/:id", requireAuth, (req, res) => {
@@ -244,6 +259,7 @@ app.delete("/api/tools/file/:id", requireAuth, (req, res) => {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return fail(res, 400, "文件编号不合法");
   const file = path.join(TOOLS_DIR, `${id}.html`);
   if (fs.existsSync(file)) fs.unlinkSync(file);
+  runCosHelper(["--delete", `dailyreflect/tools/${id}.html`]);
   res.json({ ok: true });
 });
 
@@ -273,12 +289,21 @@ app.post("/api/tools/icon/upload", requireAuth, (req, res) => {
 app.get("/api/tools/icon/:id", requireAuth, (req, res) => {
   const id = req.params.id;
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return fail(res, 400, "图标编号不合法");
-  const ext = Object.values(ICON_TYPES).find((value) => fs.existsSync(path.join(ICONS_DIR, `${id}.${value}`)));
-  if (!ext) return fail(res, 404, "图标不存在");
+  let bytes = null;
+  let ext = null;
+  for (const candidate of Object.values(ICON_TYPES)) {
+    bytes = readCosObject(`dailyreflect/icons/${id}.${candidate}`);
+    if (bytes) { ext = candidate; break; }
+  }
+  if (!bytes) {
+    ext = Object.values(ICON_TYPES).find((value) => fs.existsSync(path.join(ICONS_DIR, `${id}.${value}`)));
+    if (!ext) return fail(res, 404, "图标不存在");
+    bytes = fs.readFileSync(path.join(ICONS_DIR, `${id}.${ext}`));
+  }
   res.setHeader("Content-Type", `image/${ext === "jpg" ? "jpeg" : ext}`);
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Content-Security-Policy", "default-src 'none'");
-  res.sendFile(path.join(ICONS_DIR, `${id}.${ext}`));
+  res.end(bytes);
 });
 
 app.delete("/api/tools/icon/:id", requireAuth, (req, res) => {
